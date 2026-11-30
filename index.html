@@ -133,6 +133,19 @@
   .report.idea .bugonly { display: none; }
   .navlink { color: #fff; font-weight: 700; font-size: 15px; text-decoration: none; padding: 9px 14px; border-radius: 999px; box-shadow: inset 0 0 0 2px rgba(255,255,255,.35); }
   @media (max-width: 640px) { .fields { grid-template-columns: 1fr; } }
+  .tag { font-size: 13px; font-weight: 700; vertical-align: middle; background: #efe6dc; color: #6b5a4f; border-radius: 999px; padding: 3px 10px; margin-left: 6px; }
+  .qr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0 6px; }
+  .card.qr { display: flex; align-items: center; gap: 18px; border-top: 6px solid; }
+  .card.qr.fire { border-top-color: var(--fire); }
+  .card.qr.leaf { border-top-color: var(--leaf); }
+  .card.qr img { image-rendering: pixelated; border-radius: 8px; flex: none; }
+  .card.qr h3 { margin-bottom: 10px; }
+  .btn.sm { font-size: 15px; padding: 10px 16px; }
+  .card.qr.fire .btn { background: var(--fire); }
+  .card.qr.leaf .btn { background: var(--leaf); }
+  .lead { max-width: 720px; }
+  .btn.sm { display: inline-block; white-space: nowrap; }
+  @media (max-width: 640px) { .qr-grid { grid-template-columns: 1fr; } .card.qr { flex-direction: column; text-align: center; } }
   footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--muted); font-size: 14px; }
 
   @media (max-width: 640px) {
@@ -221,6 +234,32 @@
       <li>Extract the ZIP to the root of the SD card. It holds a <code>3ds</code> folder: FireRed goes into <code>3ds/firered3ds/</code>, LeafGreen into <code>3ds/leafgreen3ds/</code>. Each game keeps its own save there.</li>
       <li>Open the Homebrew Launcher and start <strong>FireRed 3DS</strong> or <strong>LeafGreen 3DS</strong>.</li>
       <li>Updating later: build again with the same ROM and extract over the old files. Your save is kept.</li>
+    </ol>
+  </section>
+
+  <section id="shortcut">
+    <h2>Shortcut on the HOME Menu <span class="tag">optional</span></h2>
+    <p class="lead">Install a small shortcut once and the game gets its own icon on the HOME Menu, so you can start it without the Homebrew Launcher. It holds no game: it starts the copy on your SD card, so updates still only replace that file.</p>
+    <div class="qr-grid">
+      <div class="card qr fire">
+        <img src="cia/FireRed3DS-Forwarder-qr.png" alt="QR code for the FireRed 3DS shortcut" width="180" height="180">
+        <div>
+          <h3>FireRed 3DS</h3>
+          <a class="btn sm" href="cia/FireRed3DS-Forwarder.cia" download>Download .cia</a>
+        </div>
+      </div>
+      <div class="card qr leaf">
+        <img src="cia/LeafGreen3DS-Forwarder-qr.png" alt="QR code for the LeafGreen 3DS shortcut" width="180" height="180">
+        <div>
+          <h3>LeafGreen 3DS</h3>
+          <a class="btn sm" href="cia/LeafGreen3DS-Forwarder.cia" download>Download .cia</a>
+        </div>
+      </div>
+    </div>
+    <ol class="install">
+      <li>Put the game on the SD card first (steps above).</li>
+      <li>Open <strong>FBI</strong>, choose <strong>Remote Install &rarr; Scan QR Code</strong> and scan the code of your game. Or copy the .cia to the SD card and install it from FBI.</li>
+      <li>Go back to the HOME Menu: the game has its own icon. It needs Luma3DS, like most custom firmware setups.</li>
     </ol>
   </section>
 
