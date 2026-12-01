@@ -164,7 +164,7 @@
   </div>
   <div class="ball" aria-hidden="true"></div>
 </header>
-<div class="titlebar"><div class="wrap"><h1>FireRed &amp; LeafGreen 3DS <span class="ver">v0.1.2</span></h1><span class="tagline">Both versions, one page &middot; built from your own ROM</span><a class="navlink" href="#report">Report a bug</a><a class="kofi kofi-top" href="https://ko-fi.com/larsarvid" target="_blank" rel="noopener"><span class="cup" aria-hidden="true">&#9749;</span> Support on Ko-fi</a></div></div>
+<div class="titlebar"><div class="wrap"><h1>FireRed &amp; LeafGreen 3DS <span class="ver">v0.1.3</span></h1><span class="tagline">Both versions, one page &middot; built from your own ROM</span><a class="navlink" href="#report">Report a bug</a><a class="kofi kofi-top" href="https://ko-fi.com/larsarvid" target="_blank" rel="noopener"><span class="cup" aria-hidden="true">&#9749;</span> Support on Ko-fi</a></div></div>
 
 <main class="wrap">
   <p class="lead">Kanto on the Nintendo 3DS, using both screens: the game on top, and on the touch screen your party, bag, map, an Emerald-style battle menu and quick settings. This page has <strong>both versions</strong>: give it your ROM and it works out whether it is FireRed or LeafGreen and builds that one.</p>
@@ -232,6 +232,7 @@
     <ol class="install">
       <li>Your 3DS needs custom firmware and the Homebrew Launcher.</li>
       <li>Extract the ZIP to the root of the SD card. It holds a <code>3ds</code> folder: FireRed goes into <code>3ds/firered3ds/</code>, LeafGreen into <code>3ds/leafgreen3ds/</code>. Each game keeps its own save there.</li>
+      <li>For sound on a 3DS, the file <code>3ds/dspfirm.cdc</code> must be on the SD card. If it isn't, run <a href="https://github.com/zoogie/DSP1/releases">DSP1</a> once from the Homebrew Launcher to create it. Emulators don't need it.</li>
       <li>Open the Homebrew Launcher and start <strong>FireRed 3DS</strong> or <strong>LeafGreen 3DS</strong>.</li>
       <li>Updating later: build again with the same ROM and extract over the old files. Your save is kept.</li>
     </ol>
@@ -336,7 +337,7 @@
 
 <footer>
   <div class="wrap">
-    Version 0.1.2, an early release: more is on the way. FireRed 3DS and LeafGreen 3DS are fan projects based on <a href="https://github.com/ZallaxDev/emerald-3ds">Emerald 3DS</a> by Zallax and the <a href="https://github.com/pret/pokefirered">pret/pokefirered</a> decompilation, released under CC BY-NC-SA 4.0 (non-commercial). Pokémon is © Nintendo, Creatures Inc. and GAME FREAK inc. This project is not affiliated with or endorsed by them. No ROMs are provided.
+    Version 0.1.3, an early release: more is on the way. FireRed 3DS and LeafGreen 3DS are fan projects based on <a href="https://github.com/ZallaxDev/emerald-3ds">Emerald 3DS</a> by Zallax and the <a href="https://github.com/pret/pokefirered">pret/pokefirered</a> decompilation, released under CC BY-NC-SA 4.0 (non-commercial). Pokémon is © Nintendo, Creatures Inc. and GAME FREAK inc. This project is not affiliated with or endorsed by them. No ROMs are provided.
   </div>
 </footer>
 
@@ -508,7 +509,7 @@
       q.set("template", "bug_report.yml");
       q.set("title", "[Bug] " + ($("rGame").value + ": ") + first);
       q.set("game", $("rGame").value);
-      q.set("version", "v0.1.2");
+      q.set("version", "v0.1.3");
       q.set("device", $("rDevice").value);
       q.set("where", $("rWhere").value.trim());
       q.set("what", what);

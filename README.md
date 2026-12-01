@@ -1,8 +1,10 @@
 # FireRed & LeafGreen 3DS
 
-**Version 0.1.2**: an early release, more improvements are on the way.
+**Version 0.1.3**: an early release, more improvements are on the way.
 
-New in 0.1.2: an optional 3D world (Settings > World > 3D world), from Emerald 3DS's voxel engine. Pallet Town's houses, Oak's lab and Kanto's pine trees are modelled so far; the rest of Kanto keeps its flat look until its turn comes. The 3D models are rebuilt from your ROM like the rest of the game data.
+New in 0.1.3: trading and battling with a player nearby over local wireless, FireRed with FireRed, LeafGreen with LeafGreen, or FireRed with LeafGreen (both on the same version). Go to a Pokémon Center's upstairs floor and talk to the Direct Corner attendant on the right. Sound now plays in emulators too; on a 3DS it needs `SD:/3ds/dspfirm.cdc` (run DSP1 once).
+
+Also new since 0.1.2: an optional 3D world (Settings > World > 3D world), from Emerald 3DS's voxel engine. Pallet Town's houses, Oak's lab and Kanto's pine trees are modelled so far; the rest of Kanto keeps its flat look until its turn comes. The 3D models are rebuilt from your ROM like the rest of the game data.
 
 Pokémon FireRed and LeafGreen for the Nintendo 3DS with both screens: the game on top, and on the touch screen your party, bag, map, an Emerald-style battle menu and quick settings.
 

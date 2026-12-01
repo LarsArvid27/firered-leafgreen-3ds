@@ -4,8 +4,8 @@
     "recipe": {
       "path": "payload/emerald3ds.recipe",
       "releaseAsset": null,
-      "sha256": "28c9f510d3dd9f15ec43db2340357716997cdc042710c9a36ab5eb41ea292feb",
-      "size": 330704
+      "sha256": "01b237e5f8f151cb8482709b2d41d8ee6e1d34c59436cd111fe00564251af0ba",
+      "size": 331564
     },
     "smdh": {
       "path": "payload/FireRed3DS.smdh",
@@ -16,12 +16,12 @@
     "threeDsx": {
       "path": "payload/FireRed3DS.3dsx",
       "releaseAsset": null,
-      "sha256": "929a24547a646b2ec3534bba7c27019eaf15a854cb78edd437014282061cae0a",
-      "size": 5363120
+      "sha256": "178152af02b44bb8ea0a570e3b0388d044df3676ad109727bd58ebb6a917fe74",
+      "size": 5367928
     }
   },
   "builderVersion": "0.5.0",
-  "dataAbi": "4311d33f",
+  "dataAbi": "b7682c89",
   "entrypoint": {
     "apiVersion": 2,
     "function": "run_web_build",
@@ -36,8 +36,8 @@
     },
     {
       "path": "payload/FireRed3DS.3dsx",
-      "sha256": "929a24547a646b2ec3534bba7c27019eaf15a854cb78edd437014282061cae0a",
-      "size": 5363120
+      "sha256": "178152af02b44bb8ea0a570e3b0388d044df3676ad109727bd58ebb6a917fe74",
+      "size": 5367928
     },
     {
       "path": "payload/FireRed3DS.smdh",
@@ -46,13 +46,13 @@
     },
     {
       "path": "payload/emerald3ds.recipe",
-      "sha256": "28c9f510d3dd9f15ec43db2340357716997cdc042710c9a36ab5eb41ea292feb",
-      "size": 330704
+      "sha256": "01b237e5f8f151cb8482709b2d41d8ee6e1d34c59436cd111fe00564251af0ba",
+      "size": 331564
     },
     {
       "path": "payload/lg/LeafGreen3DS.3dsx",
-      "sha256": "41d290b1fa0b10ddfca5795f43e5421fe846abfbccb2d89e63ebba99e2c782b3",
-      "size": 5368384
+      "sha256": "b39a8f9395b0e35af36fc823ba134128ee77718d3ad874e65c4c29e7596c0931",
+      "size": 5372848
     },
     {
       "path": "payload/lg/LeafGreen3DS.smdh",
@@ -61,8 +61,8 @@
     },
     {
       "path": "payload/lg/emerald3ds.recipe",
-      "sha256": "f6816976ce089bfe14a89ff39e3a00503d9201c7cbffd1893cbdb881e870ede9",
-      "size": 332884
+      "sha256": "f67f9aabecf71964b4ea44adab0aa7428ff691cc5c98c16ef1f41f33ba8da120",
+      "size": 332476
     },
     {
       "path": "python/emerald3ds_builder/__init__.py",
@@ -151,9 +151,9 @@
       "zlib"
     ]
   },
-  "recipeRelease": "v0.1.2",
-  "releaseTag": "v0.1.2",
-  "releaseVersion": "0.1.2",
+  "recipeRelease": "v0.1.3",
+  "releaseTag": "v0.1.3",
+  "releaseVersion": "0.1.3",
   "schemaVersion": 1,
   "supportedRoms": [
     {
@@ -170,8 +170,8 @@
         "recipe": {
           "path": "payload/lg/emerald3ds.recipe",
           "releaseAsset": null,
-          "sha256": "f6816976ce089bfe14a89ff39e3a00503d9201c7cbffd1893cbdb881e870ede9",
-          "size": 332884
+          "sha256": "f67f9aabecf71964b4ea44adab0aa7428ff691cc5c98c16ef1f41f33ba8da120",
+          "size": 332476
         },
         "smdh": {
           "path": "payload/lg/LeafGreen3DS.smdh",
@@ -182,11 +182,11 @@
         "threeDsx": {
           "path": "payload/lg/LeafGreen3DS.3dsx",
           "releaseAsset": null,
-          "sha256": "41d290b1fa0b10ddfca5795f43e5421fe846abfbccb2d89e63ebba99e2c782b3",
-          "size": 5368384
+          "sha256": "b39a8f9395b0e35af36fc823ba134128ee77718d3ad874e65c4c29e7596c0931",
+          "size": 5372848
         }
       },
-      "dataAbi": "211c9e8c",
+      "dataAbi": "76ffb11c",
       "install": {
         "directory": "3ds/leafgreen3ds",
         "files": [
@@ -195,7 +195,7 @@
           "leafgreen3ds.pak"
         ]
       },
-      "recipeRelease": "v0.1.2",
+      "recipeRelease": "v0.1.3",
       "rom": {
         "code": "BPGE",
         "language": "en",
