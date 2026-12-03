@@ -54,7 +54,7 @@
         <button id="view-free" title="Look from a corner">3D</button>
       </div>
       <div id="vp-help">
-        <b>Click</b> a face to pick it · <b>drag a face</b> to push or pull it ·
+        <b>Click</b> a face to pick it (<b>Shift</b>: several) · <b>drag a face</b> to push or pull it ·
         <b>Alt+drag</b> moves the part · <b>right-drag</b> turns the view ·
         <b>wheel</b> zooms · <b>arrows / PgUp / PgDn</b> nudge a pixel (Shift: 4)
       </div>
@@ -125,14 +125,23 @@
         <button data-m="none" title="No face here">Hidden</button>
       </div>
       <div class="row small">
+        <button id="f-copy" title="Copy this face's texture (Ctrl+C)">Copy</button>
+        <button id="f-paste" title="Paste it on every picked face (Ctrl+V)">Paste</button>
+        <button id="f-same" title="Pick every face of the model that looks the same way as this one">Pick the whole side</button>
+      </div>
+      <div class="row small">
         <button id="f-all" title="Give every face of this part this texture">Use on all faces of the part</button>
       </div>
+      <div class="muted small">Shift+click faces to pick several; Esc picks just one again.</div>
       <div id="rect-tools" class="row small" hidden>
         <button id="f-rotl" title="Turn left">⟲</button>
         <button id="f-rotr" title="Turn right">⟳</button>
         <button id="f-flip" title="Mirror">⇋</button>
         <span id="f-rect" class="muted"></span>
       </div>
+      <label id="repeat-row" class="row small" title="Lay the area again and again over the face, pixel for pixel, instead of stretching it">
+        <input id="f-repeat" type="checkbox"> Repeat it pixel for pixel (tiles)
+      </label>
       <div id="colour-tools" class="row small" hidden>
         <input id="f-colour" type="color"> <span class="muted">or click a pixel below</span>
       </div>

@@ -171,6 +171,69 @@ export function faceUVs(pts, n, tex, colourUV) {
   throw new Error("unknown texture mode " + mode);
 }
 
+function clip2d(poly, axis, value, keepGreater) {
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const ina = keepGreater ? a[axis] >= value : a[axis] <= value;
+    const inb = keepGreater ? b[axis] >= value : b[axis] <= value;
+    if (ina) out.push(a);
+    if (ina !== inb) {
+      const t = (value - a[axis]) / (b[axis] - a[axis]);
+      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+    }
+  }
+  return out;
+}
+
+// A face as the pieces it is drawn in: [{pts, uvs, tris}] - one, but for an
+// area repeated pixel for pixel (rect + repeat): tiles of the area's size
+// from the face's top-left corner (voxel_edit.face_pieces)
+export function facePieces(pts, n, tex, colourUV) {
+  if (!(tex.mode === "rect" && tex.repeat)) return [{ pts, uvs: faceUVs(pts, n, tex, colourUV), tris: tex.tris || null }];
+  const [right, up] = frame(n);
+  const d = dot(pts[0], n);
+  const p2 = pts.map((p) => [dot(p, right), dot(p, up)]);
+  const s0 = Math.min(...p2.map((p) => p[0])), s1 = Math.max(...p2.map((p) => p[0]));
+  const t0 = Math.min(...p2.map((p) => p[1])), t1 = Math.max(...p2.map((p) => p[1]));
+  const [u0, v0, u1, v1] = tex.rect;
+  const tw = u1 - u0, th = v1 - v0;
+  if (tw <= 0 || th <= 0) return [];
+  const rot = ((tex.rot || 0) % 4 + 4) % 4;
+  const cw = rot % 2 ? th : tw, ch = rot % 2 ? tw : th;
+  const cols = Math.max(1, Math.ceil((s1 - s0) / cw - 1e-9));
+  const rows = Math.max(1, Math.ceil((t1 - t0) / ch - 1e-9));
+  const out = [];
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const cs0 = s0 + i * cw, cs1 = s0 + (i + 1) * cw;
+      const ct1 = t1 - j * ch, ct0 = t1 - (j + 1) * ch;
+      let poly = p2;
+      for (const [axis, value, keep] of [[0, cs0, true], [0, cs1, false], [1, ct0, true], [1, ct1, false]]) {
+        if (!poly.length) break;
+        poly = clip2d(poly, axis, value, keep);
+      }
+      if (poly.length < 3) continue;
+      let area = 0;
+      for (let k = 0; k < poly.length; k++) {
+        const a = poly[k], b = poly[(k + 1) % poly.length];
+        area += a[0] * b[1] - b[0] * a[1];
+      }
+      if (Math.abs(area) < 1e-9) continue;
+      const cpts = [], uvs = [];
+      for (const [s, t] of poly) {
+        cpts.push([0, 1, 2].map((k) => s * right[k] + t * up[k] + d * n[k]));
+        let a = (s - cs0) / cw, b = (ct1 - t) / ch;
+        if (tex.flip) a = 1 - a;
+        for (let r = 0; r < rot; r++) [a, b] = [1 - b, a];
+        uvs.push([u0 + a * tw, v0 + b * th]);
+      }
+      out.push({ pts: cpts, uvs, tris: null });
+    }
+  }
+  return out;
+}
+
 export function triangulate(pts, n) {
   const [right, up] = frame(n);
   const p2 = pts.map((p) => [dot(p, right), dot(p, up)]);
@@ -231,16 +294,17 @@ export function buildArrays(data, artW, artH, gba = false) {
       if (f.tex.mode === "none" || f.pts.length < 3) continue;
       if (gba && f.tex.tag && (f.tex.tag.includes("~depth") || f.tex.tag.includes("~behind"))) continue;
       const shade = f.tex.shade ?? autoShade(f.n);
-      let uvs;
-      try { uvs = faceUVs(f.pts, f.n, f.tex, lay.uv); } catch (e) { continue; }
-      const tris = f.tex.tris || triangulate(f.pts, f.n);
-      for (const t of tris) {
-        for (const i of t) {
-          pos.push(f.pts[i][0], f.pts[i][1], f.pts[i][2]);
-          uv.push(uvs[i][0] / artW, uvs[i][1] / H);
-          col.push(shade, shade, shade);
+      let pieces;
+      try { pieces = facePieces(f.pts, f.n, f.tex, lay.uv); } catch (e) { continue; }
+      for (const pc of pieces) {
+        for (const t of pc.tris || triangulate(pc.pts, f.n)) {
+          for (const i of t) {
+            pos.push(pc.pts[i][0], pc.pts[i][1], pc.pts[i][2]);
+            uv.push(pc.uvs[i][0] / artW, pc.uvs[i][1] / H);
+            col.push(shade, shade, shade);
+          }
+          owner.push([pi, f.key]);
         }
-        owner.push([pi, f.key]);
       }
     }
   });

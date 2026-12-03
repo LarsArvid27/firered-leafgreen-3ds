@@ -76,7 +76,7 @@ function makeCanvas(img, data) {
   const c = document.createElement("canvas");
   c.width = W;
   c.height = lay.height;
-  const g = c.getContext("2d");
+  const g = c.getContext("2d", { willReadFrequently: true });
   g.drawImage(img, 0, 0);
   lay.cols.forEach((col) => {
     const [u, v] = lay.uv[col];
@@ -220,12 +220,14 @@ function rebuildHighlight() {
     modelGroup.add(hiBox);
   } catch (e) { /* none */ }
   if (sel.face == null) return;
-  const f = S.shapeFaces(part).find((x) => x.key === sel.face);
-  if (!f) return;
-  const tris = S.triangulate(f.pts, f.n);
   const pos = [];
   const lift = 0.15;
-  for (const t of tris) for (const i of t) pos.push(f.pts[i][0] + f.n[0] * lift, f.pts[i][1] + f.n[1] * lift, f.pts[i][2] + f.n[2] * lift);
+  for (const [pi, key] of selFaces()) {
+    const f = S.shapeFaces(cur.data.parts[pi]).find((x) => x.key === key);
+    if (!f) continue;
+    for (const t of S.triangulate(f.pts, f.n)) for (const i of t) pos.push(f.pts[i][0] + f.n[0] * lift, f.pts[i][1] + f.n[1] * lift, f.pts[i][2] + f.n[2] * lift);
+  }
+  if (!pos.length) return;
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   hiMesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
@@ -259,6 +261,11 @@ function onPointerDown(e) {
   if (!h) return;          // the empty view: the orbit turns it
   e.preventDefault();
   controls.enabled = false;
+  if (e.shiftKey) {
+    selectFace(h.pi, h.key, true);
+    window.addEventListener("pointerup", () => { controls.enabled = true; }, { once: true });
+    return;
+  }
   selectFace(h.pi, h.key);
   const part = cur.data.parts[h.pi];
   const f = S.shapeFaces(part).find((x) => x.key === h.key);
@@ -354,8 +361,17 @@ function redo() {
   changed();
 }
 
-function selectFace(pi, key) {
-  sel = { part: pi, face: key };
+function selectFace(pi, key, add = false) {
+  if (add && sel.face != null) {
+    // Shift+click: one more face, or one less
+    const more = (sel.more || []).filter(([a, b]) => !(a === pi && b === key));
+    if (more.length === (sel.more || []).length && !(pi === sel.part && key === sel.face)) more.push([pi, key]);
+    sel.more = more;
+    rebuildHighlight();
+    renderPanel();
+    return;
+  }
+  sel = { part: pi, face: key, more: [] };
   rebuildHighlight();
   renderPanel();
   drawArt();
@@ -368,11 +384,21 @@ function selFace() {
   return S.shapeFaces(p).find((f) => f.key === sel.face) || null;
 }
 
+// every face picked: the one clicked, and those Shift+clicked with it
+function selFaces() {
+  const out = [];
+  if (sel.part >= 0 && sel.face != null) out.push([sel.part, sel.face]);
+  for (const [pi, key] of sel.more || []) {
+    if (cur.data.parts[pi] && !out.some(([a, b]) => a === pi && b === key)) out.push([pi, key]);
+  }
+  return out;
+}
+
 function setTex(newTex, all = false) {
-  const p = selPart();
-  if (!p) return;
+  const p0 = selPart();
+  if (!p0) return;
   snapshot();
-  const apply = (key) => {
+  const apply = (p, key) => {
     const old = p.type === "mesh" ? p.faces[+key].tex || {} : (p.faces || {})[key] || {};
     const t = clone(newTex);
     if (old.tag) t.tag = old.tag;
@@ -384,9 +410,43 @@ function setTex(newTex, all = false) {
     if (p.type === "mesh") p.faces[+key].tex = t;
     else { p.faces = p.faces || {}; p.faces[key] = t; }
   };
-  if (all) S.shapeFaces(p).forEach((f) => apply(f.key));
-  else if (sel.face != null) apply(sel.face);
+  if (all) S.shapeFaces(p0).forEach((f) => apply(p0, f.key));
+  else for (const [pi, key] of selFaces()) apply(cur.data.parts[pi], key);
   changed();
+}
+
+// the texture clipboard: a face's texture, for any number of other faces
+let clipboard = null;
+function copyTex() {
+  const f = selFace();
+  if (!f) return toast("Pick a face first");
+  const t = clone(f.tex);
+  delete t.tag;
+  delete t.shade;
+  if (t.mode === "uv") return toast("“Original” belongs to its own face: pick Drawing, Area or Colour to copy");
+  clipboard = t;
+  toast("Texture copied: pick faces (Shift+click for more) and Paste");
+  renderPanel();
+}
+function pasteTex() {
+  if (!clipboard) return toast("Copy a face's texture first");
+  if (!selFaces().length) return toast("Pick the faces to paste on");
+  setTex(clipboard);
+  toast(`Pasted on ${selFaces().length} face${selFaces().length === 1 ? "" : "s"}`);
+}
+// every face of the model that looks the same way as the one picked
+function selectSameSide() {
+  const f = selFace();
+  if (!f) return;
+  const more = [];
+  cur.data.parts.forEach((p, pi) => {
+    for (const g of S.shapeFaces(p)) {
+      if (S.dot(g.n, f.n) > 0.999 && !(pi === sel.part && g.key === sel.face)) more.push([pi, g.key]);
+    }
+  });
+  sel.more = more;
+  rebuildHighlight();
+  renderPanel();
 }
 
 function nextName(base) {
@@ -497,7 +557,12 @@ function renderPanel() {
     chips.innerHTML = `<span class="muted small">${fs.length} faces: click one in the view.</span>`;
   }
   const f = selFace();
-  $("f-name").textContent = f ? (FACE_LABEL[f.key] || `#${+f.key + 1}`) : "— click one";
+  const nsel = selFaces().length;
+  $("f-name").textContent = f ? (FACE_LABEL[f.key] || `#${+f.key + 1}`) + (nsel > 1 ? ` and ${nsel - 1} more` : "") : "— click one";
+  $("f-paste").disabled = !clipboard || !f;
+  $("f-copy").disabled = !f;
+  $("f-same").disabled = !f;
+  $("f-repeat").checked = !!(f && f.tex.repeat);
   const mode = f ? f.tex.mode || "proj" : null;
   document.querySelectorAll("#modes button").forEach((b) => {
     b.classList.toggle("on", b.dataset.m === mode);
@@ -506,6 +571,7 @@ function renderPanel() {
   });
   $("f-all").disabled = !f;
   $("rect-tools").hidden = mode !== "rect";
+  $("repeat-row").hidden = mode !== "rect";
   $("colour-tools").hidden = mode !== "colour";
   if (f && mode === "rect") $("f-rect").textContent = `x ${f.tex.rect[0]}–${f.tex.rect[2]}, y ${f.tex.rect[1]}–${f.tex.rect[3]}` + (f.tex.rot ? ` · turned ${f.tex.rot * 90}°` : "") + (f.tex.flip ? " · mirrored" : "");
   if (f && mode === "colour") $("f-colour").value = f.tex.rgb;
@@ -592,6 +658,16 @@ $("f-all").onclick = () => {
 $("f-rotl").onclick = () => { const f = selFace(); if (f) setTex({ ...f.tex, rot: ((f.tex.rot || 0) + 3) % 4 }); };
 $("f-rotr").onclick = () => { const f = selFace(); if (f) setTex({ ...f.tex, rot: ((f.tex.rot || 0) + 1) % 4 }); };
 $("f-flip").onclick = () => { const f = selFace(); if (f) setTex({ ...f.tex, flip: !f.tex.flip }); };
+$("f-repeat").onchange = () => {
+  const f = selFace();
+  if (!f || f.tex.mode !== "rect") return;
+  const t = { ...f.tex };
+  if ($("f-repeat").checked) t.repeat = true; else delete t.repeat;
+  setTex(t);
+};
+$("f-copy").onclick = copyTex;
+$("f-paste").onclick = pasteTex;
+$("f-same").onclick = selectSameSide;
 $("f-colour").addEventListener("change", () => setTex({ mode: "colour", rgb: $("f-colour").value }));
 $("f-shade").addEventListener("change", () => {
   const f = selFace();
@@ -647,7 +723,15 @@ function drawArt() {
   g.fillText("drawing", 3, 12);
   if (c.height > dh + 4) g.fillText("extra", 3, dh * z + 12);
   const f = selFace();
-  if (f && f.tex.mode !== "none" && f.tex.mode !== "colour") {
+  if (f && f.tex.mode === "rect" && f.tex.repeat) {
+    const [x0, y0, x1, y1] = f.tex.rect;
+    g.fillStyle = "rgba(255,210,74,.18)";
+    g.fillRect(x0 * z, y0 * z, (x1 - x0) * z, (y1 - y0) * z);
+    g.strokeStyle = "#ffd24a";
+    g.lineWidth = 2;
+    g.strokeRect(x0 * z, y0 * z, (x1 - x0) * z, (y1 - y0) * z);
+    g.lineWidth = 1;
+  } else if (f && f.tex.mode !== "none" && f.tex.mode !== "colour") {
     const uv = faceUVsOf(f);
     if (uv) {
       g.beginPath();
@@ -704,7 +788,7 @@ artCv.addEventListener("pointerup", () => {
   artDrag.on = false;
   const f = selFace();
   if (!f) return;
-  const keep = f.tex.mode === "rect" ? { rot: f.tex.rot || 0, flip: !!f.tex.flip } : { rot: 0, flip: false };
+  const keep = f.tex.mode === "rect" ? { rot: f.tex.rot || 0, flip: !!f.tex.flip, ...(f.tex.repeat ? { repeat: true } : {}) } : { rot: 0, flip: false };
   setTex({ mode: "rect", rect: artDrag.rect, ...keep });
 });
 $("art-zoom-in").onclick = () => { artZoom = Math.min(10, artZoom + 1); drawArt(); };
@@ -1076,6 +1160,9 @@ window.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
   if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); duplicatePart(); return; }
+  if (mod && e.key.toLowerCase() === "c") { e.preventDefault(); copyTex(); return; }
+  if (mod && e.key.toLowerCase() === "v") { e.preventDefault(); pasteTex(); return; }
+  if (e.key === "Escape" && sel.more && sel.more.length) { sel.more = []; rebuildHighlight(); renderPanel(); return; }
   if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deletePart(); return; }
   const step = e.shiftKey ? 4 : 1;
   const map = { ArrowLeft: [0, -step], ArrowRight: [0, step], ArrowUp: [2, -step], ArrowDown: [2, step], PageUp: [1, step], PageDown: [1, -step] };
