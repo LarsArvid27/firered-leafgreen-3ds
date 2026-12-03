@@ -251,13 +251,16 @@ export function facePieces(pts, n, tex, colourUV) {
   if (tw <= 0 || th <= 0) return [];
   const rot = ((tex.rot || 0) % 4 + 4) % 4;
   const cw = rot % 2 ? th : tw, ch = rot % 2 ? tw : th;
-  const cols = Math.max(1, Math.ceil((s1 - s0) / cw - 1e-9));
-  const rows = Math.max(1, Math.ceil((t1 - t0) / ch - 1e-9));
+  // offset: the face's top-left lies that far right and down into a tile
+  const [ox, oy] = tex.offset || [0, 0];
+  const os0 = s0 - ox, ot1 = t1 + oy;
+  const cols = Math.max(1, Math.ceil((s1 - os0) / cw - 1e-9));
+  const rows = Math.max(1, Math.ceil((ot1 - t0) / ch - 1e-9));
   const out = [];
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
-      const cs0 = s0 + i * cw, cs1 = s0 + (i + 1) * cw;
-      const ct1 = t1 - j * ch, ct0 = t1 - (j + 1) * ch;
+      const cs0 = os0 + i * cw, cs1 = os0 + (i + 1) * cw;
+      const ct1 = ot1 - j * ch, ct0 = ot1 - (j + 1) * ch;
       let poly = p2;
       for (const [axis, value, keep] of [[0, cs0, true], [0, cs1, false], [1, ct0, true], [1, ct1, false]]) {
         if (!poly.length) break;
@@ -372,4 +375,61 @@ export function bounds(part) {
     return [lo, hi];
   }
   return [part.min.slice(), part.max.slice()];
+}
+
+// The texture of a piece cut out of a face (its corners newPts) that draws it
+// as the face drew it there: an area narrowed to the piece's part of it, a
+// tiled area carrying on its tiles, an original texture read off at the
+// piece's corners. The drawing and colours draw it the same as they are.
+export function pieceTex(tex, pts, n, newPts) {
+  const t = JSON.parse(JSON.stringify(tex));
+  delete t.tris;
+  const [right, up] = frame(n);
+  const box = (ps) => {
+    const s = ps.map((p) => dot(p, right)), tt = ps.map((p) => dot(p, up));
+    return [Math.min(...s), Math.max(...s), Math.min(...tt), Math.max(...tt)];
+  };
+  if (t.mode === "rect" && t.repeat) {
+    const [s0, , , t1] = box(pts), [ns0, , , nt1] = box(newPts);
+    const [u0, v0, u1, v1] = t.rect;
+    const rot = ((t.rot || 0) % 4 + 4) % 4;
+    const cw = rot % 2 ? v1 - v0 : u1 - u0, ch = rot % 2 ? u1 - u0 : v1 - v0;
+    const [ox, oy] = t.offset || [0, 0];
+    const mod = (a, m) => Math.round((((a % m) + m) % m) * 1000) / 1000;
+    const off = [mod(ox + (ns0 - s0), cw), mod(oy + (t1 - nt1), ch)];
+    if (off[0] || off[1]) t.offset = off; else delete t.offset;
+    return t;
+  }
+  if (t.mode === "rect" || t.mode === "uv") {
+    // the old face's texture map, read at the piece's corners
+    const uvs = faceUVs(pts, n, tex, {});
+    const p2 = pts.map((p) => [dot(p, right), dot(p, up)]);
+    let A = null;
+    for (let i = 1; i < p2.length - 1 && !A; i++) {
+      for (let j = i + 1; j < p2.length && !A; j++) {
+        const e1 = [p2[i][0] - p2[0][0], p2[i][1] - p2[0][1]], e2 = [p2[j][0] - p2[0][0], p2[j][1] - p2[0][1]];
+        const det = e1[0] * e2[1] - e1[1] * e2[0];
+        if (Math.abs(det) > 1e-9) A = { i, j, e1, e2, det };
+      }
+    }
+    if (!A) return t;
+    const at = (p) => {
+      const q = [dot(p, right) - p2[0][0], dot(p, up) - p2[0][1]];
+      const a = (q[0] * A.e2[1] - q[1] * A.e2[0]) / A.det, b = (A.e1[0] * q[1] - A.e1[1] * q[0]) / A.det;
+      return [0, 1].map((k) => uvs[0][k] + a * (uvs[A.i][k] - uvs[0][k]) + b * (uvs[A.j][k] - uvs[0][k]));
+    };
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    if (t.mode === "uv") {
+      t.uv = newPts.map((p) => at(p).map(r3));
+      return t;
+    }
+    // an area stretched: the piece's box is a smaller area, turned the same
+    const [ns0, ns1, nt0, nt1] = box(newPts);
+    const cs = [[ns0, nt0], [ns1, nt0], [ns1, nt1], [ns0, nt1]].map(([sp, tp]) =>
+      at([0, 1, 2].map((k) => sp * right[k] + tp * up[k])));
+    t.rect = [Math.min(...cs.map((c) => c[0])), Math.min(...cs.map((c) => c[1])),
+      Math.max(...cs.map((c) => c[0])), Math.max(...cs.map((c) => c[1]))].map(r3);
+    return t;
+  }
+  return t;
 }

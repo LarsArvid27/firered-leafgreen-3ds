@@ -578,13 +578,18 @@ function recut(face, old, cuts) {
   if (old.shade !== undefined) t.shade = old.shade;
   const after = S.splitCells(face.pts, face.n, t);
   const find = (xs, v) => { let k = 0; while (k < xs.length - 2 && v >= xs[k + 1]) k++; return k; };
+  // what the face looked like before any cut, for "No cuts"
+  if (old.mode === "split" && old.whole) t.whole = clone(old.whole);
+  else if (old.mode !== "split") { t.whole = clone(old); delete t.whole.tag; delete t.whole.shade; }
+  const oldPts = Object.fromEntries(before.cells.map((c) => [c.cell, c.pts]));
   for (const c of after.cells) {
     const mx = (after.xs[c.i] + after.xs[c.i + 1]) / 2, my = (after.ys[c.j] + after.ys[c.j + 1]) / 2;
     const oi = find(before.xs, mx), oj = find(before.ys, my);
-    const src = (oldSplit.cells || {})[`${oi},${oj}`] || { mode: "proj" };
-    const cp = clone(src);
-    delete cp.tag; delete cp.shade;
-    t.cells[c.cell] = cp;
+    const key = `${oi},${oj}`;
+    const src = clone((oldSplit.cells || {})[key] || { mode: "proj" });
+    delete src.tag; delete src.shade;
+    // the piece looks as that part of the old piece looked
+    t.cells[c.cell] = oldPts[key] ? S.pieceTex(src, oldPts[key], face.n, c.pts) : src;
   }
   return t;
 }
@@ -597,8 +602,8 @@ function setCuts(cs, ct) {
   const clean = (xs) => [...new Set(xs.map((v) => Math.round(+v)).filter((v) => Number.isFinite(v) && v > 0))].sort((x, y) => x - y);
   cs = clean(cs); ct = clean(ct);
   if (!cs.length && !ct.length) {
-    // no cuts: one texture again, the first piece's
-    const first = whole.mode === "split" ? (whole.cells || {})["0,0"] || { mode: "proj" } : whole;
+    // no cuts: one texture again, the face's own from before it was cut
+    const first = whole.mode === "split" ? whole.whole || (whole.cells || {})["0,0"] || { mode: "proj" } : whole;
     const t = clone(first);
     if (whole.tag) t.tag = whole.tag;
     if (whole.shade !== undefined) t.shade = whole.shade;
