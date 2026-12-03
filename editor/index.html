@@ -49,6 +49,7 @@
         <button id="btn-del" title="Delete the part (Delete)">🗑</button>
         <span class="sep"></span>
         <button id="btn-extrude" title="Extrude the faces picked (or Ctrl/Cmd + drag a face in the view)">⇡ Extrude</button>
+        <button id="btn-rotate" title="Rotate (R): rings to turn the part picked freely about any axis (Shift: 15° steps)">⟳ Rotate</button>
         <button id="btn-knife" title="Knife (K): draw a line over a face to cut it into pieces">✂ Knife</button>
         <span class="sep"></span>
         <button id="view-front" title="Look from the front">Front</button>
@@ -102,7 +103,8 @@
       <label class="row">Name <input id="p-name" type="text"></label>
       <div class="row">Turn <b id="p-turn">0°</b>
         <button id="p-turn-l" title="Turn it 45° to the left (seen from above)">⟲ 45°</button>
-        <button id="p-turn-r" title="Turn it 45° to the right (seen from above)">⟳ 45°</button></div>
+        <button id="p-turn-r" title="Turn it 45° to the right (seen from above)">⟳ 45°</button>
+        <button id="p-unturn" title="Undo every turn of this part">Straighten</button></div>
       <div id="p-shape">
         <div class="xyz-h"><span></span><span>x (east)</span><span>y (up)</span><span>z (south)</span></div>
         <div class="xyz"><span>From</span><input id="p-x0" type="number" step="1"><input id="p-y0" type="number" step="1"><input id="p-z0" type="number" step="1"></div>

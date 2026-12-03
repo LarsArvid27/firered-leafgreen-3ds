@@ -94,6 +94,28 @@ export function shapeFaces(part) {
 
 // a part's turn as functions: a point turned, turned back, a direction turned
 export function rotator(part) {
+  if (part.quat) {
+    // turned freely: a quaternion about pivot3 (its middle if none)
+    const [x, y, z, w] = part.quat.map(Number);
+    const m = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]];
+    let pv;
+    if (part.pivot3) pv = part.pivot3.map(Number);
+    else {
+      const pts = localFaces(part).flatMap((f) => f.pts);
+      pv = [0, 1, 2].map((k) => (Math.min(...pts.map((p) => p[k])) + Math.max(...pts.map((p) => p[k]))) / 2);
+    }
+    const fn = (v) => [0, 1, 2].map((k) => m[k][0] * v[0] + m[k][1] * v[1] + m[k][2] * v[2]);
+    // m transposed: turned back
+    const bn = (v) => [0, 1, 2].map((k) => m[0][k] * v[0] + m[1][k] * v[1] + m[2][k] * v[2]);
+    return {
+      turned: true, pivot: pv, m,
+      fwd: (p) => { const r = fn([p[0] - pv[0], p[1] - pv[1], p[2] - pv[2]]); return [pv[0] + r[0], pv[1] + r[1], pv[2] + r[2]]; },
+      inv: (p) => { const r = bn([p[0] - pv[0], p[1] - pv[1], p[2] - pv[2]]); return [pv[0] + r[0], pv[1] + r[1], pv[2] + r[2]]; },
+      n: fn,
+    };
+  }
   const t = turnOf(part);
   if (!t) return { fwd: (p) => p, inv: (p) => p, n: (v) => v, turned: false };
   const [c, s, px, pz] = t;

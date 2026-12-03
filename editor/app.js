@@ -1,6 +1,7 @@
 // The model editor's page. Its geometry is shapes.js (= voxel_edit.py).
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
 import * as S from "./shapes.js";
 
 const $ = (id) => document.getElementById(id);
@@ -208,6 +209,7 @@ function rebuildEditMesh() {
 }
 
 function rebuildHighlight() {
+  try { placeRings(); } catch (e) { /* the rings are not made yet */ }
   if (hiMesh) { modelGroup.remove(hiMesh); hiMesh.geometry.dispose(); hiMesh = null; }
   if (hiBox) { modelGroup.remove(hiBox); hiBox = null; }
   if (!cur || sel.part < 0 || !cur.data.parts[sel.part]) return;
@@ -259,6 +261,7 @@ function screenOf(v) {
 
 function onPointerDown(e) {
   if (e.button !== 0 || !cur) return;
+  if (rot.on && tc.axis !== null) return;   // a ring is grabbed: the rings turn it
   const h = pick(e);
   if (!h) return;          // the empty view: the orbit turns it
   e.preventDefault();
@@ -294,8 +297,7 @@ function onPointerDown(e) {
   const ax = move ? dom(f.n) : dom(lf.n);
   const sign = (move ? f.n : lf.n)[ax] >= 0 ? 1 : -1;
   const v = [0, 0, 0]; v[ax] = sign * 10;
-  const t = move ? null : S.turnOf(part);
-  const wv = t ? [v[0] * t[0] - v[2] * t[1], v[1], v[0] * t[1] + v[2] * t[0]] : v;
+  const wv = move ? v : S.rotator(part).n(v);
   const a = screenOf(h.point), b = screenOf(h.point.clone().add(new THREE.Vector3(...wv)));
   const dir = [b[0] - a[0], b[1] - a[1]];
   const len2 = dir[0] * dir[0] + dir[1] * dir[1];
@@ -307,12 +309,95 @@ function onPointerDown(e) {
   window.addEventListener("pointerup", onDragEnd, { once: true });
 }
 
+// ── the rotation rings: turn a part freely about any axis ──────────────
+// The rings stand at the point the part turns about; dragging one turns the
+// part about that axis (Shift: 15° at a time). A part turned 45° at a time
+// becomes freely turned the first time a ring turns it.
+const rot = { on: false, obj: new THREE.Object3D(), part: -1 };
+scene.add(rot.obj);
+const tc = new TransformControls(camera, renderer.domElement);
+tc.setMode("rotate");
+tc.setSpace("world");
+tc.setSize(1.4);
+const tcHelper = tc.getHelper();
+scene.add(tcHelper);
+tcHelper.visible = false;
+tc.enabled = false;
+tc.addEventListener("dragging-changed", (e) => {
+  controls.enabled = !e.value;
+  if (e.value) {
+    const p = selPart();
+    if (!p) return;
+    snapshot();
+    rot.before = undoStack[undoStack.length - 1];
+    toQuat(p);
+    rot.obj.quaternion.set(...p.quat);
+  } else {
+    changed();
+  }
+});
+tc.addEventListener("objectChange", () => {
+  const p = selPart();
+  if (!p || !tc.dragging) return;
+  setQuat(p, rot.obj.quaternion.clone());
+  changed({ quiet: true });
+});
+function setQuat(p, q) {
+  q.normalize();
+  const r = (v) => Math.round(v * 1e6) / 1e6;
+  if (Math.abs(q.w) > 0.9999999) { delete p.quat; return; }
+  p.quat = [r(q.x), r(q.y), r(q.z), r(q.w)];
+}
+// a part turned 45° at a time, as a free turn: the same turn, the same point
+function toQuat(p) {
+  if (p.quat) return;
+  const r0 = S.rotator(p);
+  const [lo, hi] = S.localBounds(p);
+  const t = S.turnOf(p);
+  const q = new THREE.Quaternion();
+  if (t) q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -(p.turn || 0) * Math.PI / 180);
+  p.pivot3 = [t ? t[2] : (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, t ? t[3] : (lo[2] + hi[2]) / 2];
+  delete p.turn; delete p.pivot;
+  p.quat = [q.x, q.y, q.z, q.w];
+  void r0;
+}
+function setRotate(on) {
+  rot.on = on;
+  $("btn-rotate").classList.toggle("on", on);
+  if (on && knife.on) setKnife(false);
+  placeRings();
+}
+function placeRings() {
+  const p = selPart();
+  const show = rot.on && !!p;
+  tc.enabled = show;
+  tcHelper.visible = show;
+  if (!show) { tc.detach(); return; }
+  if (tc.dragging) return;
+  const r = S.rotator(p);
+  let pv = r.pivot;
+  if (!pv) {
+    const [lo, hi] = S.localBounds(p);
+    const t = S.turnOf(p);
+    pv = [t ? t[2] : (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, t ? t[3] : (lo[2] + hi[2]) / 2];
+  }
+  rot.obj.position.set(...pv);
+  if (p.quat) rot.obj.quaternion.set(...p.quat);
+  else if (p.turn) rot.obj.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -p.turn * Math.PI / 180);
+  else rot.obj.quaternion.identity();
+  rot.obj.updateMatrixWorld();
+  if (tc.object !== rot.obj) tc.attach(rot.obj);
+}
+window.addEventListener("keydown", (e) => { if (e.key === "Shift") tc.setRotationSnap(Math.PI / 12); });
+window.addEventListener("keyup", (e) => { if (e.key === "Shift") tc.setRotationSnap(null); });
+
 // ── the knife: draw a line over a face to cut it there ─────────────────
 // Its line is laid across the face's left-right or top-bottom, whichever way
 // it was drawn more, at the pixel where it was drawn (a split face's cuts).
 const knife = { on: false, drag: null, line: null, help: $("vp-help-knife").innerHTML };
 function setKnife(on) {
   knife.on = on;
+  if (on && rot.on) setRotate(false);
   $("btn-knife").classList.toggle("on", on);
   renderer.domElement.style.cursor = on ? "crosshair" : "";
   $("vp-help-knife").hidden = !on;
@@ -977,8 +1062,10 @@ function extrudeFace(pi, key, depth, quiet = false) {
   }
   part.name = nextName("extruded");
   // turned with the part it came out of, about the same point
-  const t = S.turnOf(p);
-  if (t) { part.turn = p.turn; part.pivot = [t[2], t[3]]; }
+  if (p.quat) { part.quat = p.quat.slice(); part.pivot3 = S.rotator(p).pivot.slice(); } else {
+    const t = S.turnOf(p);
+    if (t) { part.turn = p.turn; part.pivot = [t[2], t[3]]; }
+  }
   if (!quiet) snapshot();
   cur.data.parts.splice(pi + 1, 0, part);
   sel = { part: pi + 1, face: capKey, more: [] };
@@ -1123,6 +1210,10 @@ function shiftPart(p, o, ax, d) {
     p.pivot = o.pivot.slice();
     p.pivot[ax === 0 ? 0 : 1] += d;
   }
+  if (o.pivot3) {
+    p.pivot3 = o.pivot3.slice();
+    p.pivot3[ax] += d;
+  }
 }
 
 function nudge(ax, d) {
@@ -1138,6 +1229,14 @@ function turnPart(deg) {
   const p = selPart();
   if (!p) return;
   snapshot();
+  if (p.quat) {
+    // turned freely: 45° more about the vertical, on top of the rest
+    const q = new THREE.Quaternion(...p.quat);
+    q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -deg * Math.PI / 180));
+    setQuat(p, q);
+    changed();
+    return;
+  }
   if (!p.pivot) {
     const [lo, hi] = S.localBounds(p);
     p.pivot = [(lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2];
@@ -1241,7 +1340,8 @@ function renderPartFields() {
   if (document.activeElement !== $("p-name")) $("p-name").value = p.name || "";
   const mesh = p.type === "mesh";
   const prism = p.type === "prism";
-  $("p-turn").textContent = `${p.turn || 0}°`;
+  $("p-turn").textContent = p.quat ? "free" : `${p.turn || 0}°`;
+  $("p-unturn").hidden = !(p.quat || p.turn);
   $("p-shape").hidden = mesh || prism;
   $("p-mesh").hidden = !mesh;
   $("p-prism").hidden = !prism;
@@ -1292,6 +1392,13 @@ bindField("p-depth", (p, v) => { p.depth = Math.max(1, v); });
 $("f-extrude").onclick = extrudePicked;
 $("btn-extrude").onclick = extrudePicked;
 $("p-turn-l").onclick = () => turnPart(-45);
+$("p-unturn").onclick = () => {
+  const p = selPart();
+  if (!p) return;
+  snapshot();
+  delete p.quat; delete p.pivot3; delete p.turn; delete p.pivot;
+  changed();
+};
 $("p-turn-r").onclick = () => turnPart(45);
 
 document.querySelectorAll("#modes button").forEach((b) => {
@@ -1830,6 +1937,7 @@ $("add-gable").onclick = () => addPart("gable");
 $("btn-dup").onclick = duplicatePart;
 $("btn-del").onclick = deletePart;
 $("btn-knife").onclick = () => setKnife(!knife.on);
+$("btn-rotate").onclick = () => setRotate(!rot.on);
 for (const k of ["front", "side", "top", "free"]) $("view-" + k).onclick = () => setView(k);
 
 window.addEventListener("keydown", (e) => {
@@ -1855,6 +1963,7 @@ window.addEventListener("keydown", (e) => {
   if (map[e.key] && selPart()) { e.preventDefault(); nudge(...map[e.key]); }
   if (e.key === "f") setView("free");
   if (e.key === "k" || e.key === "K") setKnife(!knife.on);
+  if (e.key === "r" || e.key === "R") setRotate(!rot.on);
   if (e.key === "Escape" && knife.on) setKnife(false);
 });
 window.addEventListener("beforeunload", (e) => { if (cur && cur.dirty) { e.preventDefault(); e.returnValue = ""; } });
