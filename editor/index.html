@@ -133,6 +133,16 @@
         <button id="f-all" title="Give every face of this part this texture">Use on all faces of the part</button>
       </div>
       <div class="muted small">Shift+click faces to pick several; Esc picks just one again.</div>
+      <div id="split-tools">
+        <div class="row small"><b>Pieces</b>
+          <button id="sp-v" title="Cut the piece picked (or the face) in two, left and right">Cut │</button>
+          <button id="sp-h" title="Cut the piece picked (or the face) in two, top and bottom">Cut ─</button>
+          <button id="sp-none" title="One texture over the whole face again">No cuts</button>
+          <span id="sp-size" class="muted"></span>
+        </div>
+        <div class="xyz-h cuts"><span>Cuts at</span><input id="sp-s" placeholder="px from the left"><input id="sp-t" placeholder="px from the top"></div>
+        <div id="cells"></div>
+      </div>
       <div id="rect-tools" class="row small" hidden>
         <button id="f-rotl" title="Turn left">⟲</button>
         <button id="f-rotr" title="Turn right">⟳</button>

@@ -223,7 +223,7 @@ function rebuildHighlight() {
   const pos = [];
   const lift = 0.15;
   for (const [pi, key] of selFaces()) {
-    const f = S.shapeFaces(cur.data.parts[pi]).find((x) => x.key === key);
+    const f = faceOf(cur.data.parts[pi], key);
     if (!f) continue;
     for (const t of S.triangulate(f.pts, f.n)) for (const i of t) pos.push(f.pts[i][0] + f.n[0] * lift, f.pts[i][1] + f.n[1] * lift, f.pts[i][2] + f.n[2] * lift);
   }
@@ -268,7 +268,7 @@ function onPointerDown(e) {
   }
   selectFace(h.pi, h.key);
   const part = cur.data.parts[h.pi];
-  const f = S.shapeFaces(part).find((x) => x.key === h.key);
+  const f = faceOf(part, h.key);
   const ax = [0, 1, 2].reduce((b, i) => (Math.abs(f.n[i]) > Math.abs(f.n[b]) ? i : b), 0);
   const sign = f.n[ax] >= 0 ? 1 : -1;
   const axisV = new THREE.Vector3(); axisV.setComponent(ax, sign * 10);
@@ -378,10 +378,38 @@ function selectFace(pi, key, add = false) {
 }
 
 function selPart() { return cur && sel.part >= 0 ? cur.data.parts[sel.part] : null; }
+// a face, or one cell of a split face ("front|1,0"): its corners, look and texture
+function splitKey(key) {
+  const i = String(key).indexOf("|");
+  return i < 0 ? [String(key), null] : [key.slice(0, i), key.slice(i + 1)];
+}
+function baseTex(p, b) {
+  return (p.type === "mesh" ? p.faces[+b].tex : (p.faces || {})[b]) || { mode: "proj" };
+}
+function writeBase(p, b, t) {
+  if (p.type === "mesh") p.faces[+b].tex = t;
+  else { p.faces = p.faces || {}; p.faces[b] = t; }
+}
+function faceOf(p, key) {
+  if (!p || key == null) return null;
+  const [b, c] = splitKey(key);
+  const f = S.shapeFaces(p).find((x) => x.key === b);
+  if (!f) return null;
+  if (!c) return f;
+  if (f.tex.mode !== "split") return null;
+  const cell = S.splitCells(f.pts, f.n, f.tex).cells.find((x) => x.cell === c);
+  if (!cell) return null;
+  return { key, base: b, cell: c, pts: cell.pts, n: f.n, tex: (f.tex.cells || {})[c] || { mode: "proj" }, parent: f };
+}
+function faceLabel(key) {
+  const [b, c] = splitKey(key);
+  const name = FACE_LABEL[b] || `#${+b + 1}`;
+  if (!c) return name;
+  const [i, j] = c.split(",").map(Number);
+  return `${name}, piece ${i + 1}–${j + 1}`;
+}
 function selFace() {
-  const p = selPart();
-  if (!p || sel.face == null) return null;
-  return S.shapeFaces(p).find((f) => f.key === sel.face) || null;
+  return faceOf(selPart(), sel.face);
 }
 
 // every face picked: the one clicked, and those Shift+clicked with it
@@ -399,7 +427,32 @@ function setTex(newTex, all = false) {
   if (!p0) return;
   snapshot();
   const apply = (p, key) => {
-    const old = p.type === "mesh" ? p.faces[+key].tex || {} : (p.faces || {})[key] || {};
+    const [b, c] = splitKey(key);
+    const whole = baseTex(p, b);
+    if (c) {
+      // one piece of a split face: its own texture, the face's look and tag
+      if (whole.mode !== "split") return;
+      const t = clone(newTex);
+      delete t.tag; delete t.shade;
+      if (t.mode === "split") return;      // no split inside a split
+      whole.cells = whole.cells || {};
+      whole.cells[c] = t;
+      writeBase(p, b, whole);
+      return;
+    }
+    if (whole.mode === "split" && newTex.mode !== "split" && !("shade" in newTex && Object.keys(newTex).length === 2)) {
+      // a split face picked whole: every piece of it gets the texture
+      const t = clone(newTex);
+      delete t.tag; delete t.shade;
+      for (const cell of S.splitCells(S.shapeFaces(p).find((x) => x.key === b).pts, S.shapeFaces(p).find((x) => x.key === b).n, whole).cells) {
+        whole.cells = whole.cells || {};
+        whole.cells[cell.cell] = clone(t);
+      }
+      if (newTex.shade !== undefined) whole.shade = newTex.shade;
+      writeBase(p, b, whole);
+      return;
+    }
+    const old = whole;
     const t = clone(newTex);
     if (old.tag) t.tag = old.tag;
     if (old.shade !== undefined && t.shade === undefined && newTex.shade === undefined) t.shade = old.shade;
@@ -407,12 +460,122 @@ function setTex(newTex, all = false) {
       p._orig = p._orig || {};
       if (!p._orig[key]) p._orig[key] = clone(old);
     }
-    if (p.type === "mesh") p.faces[+key].tex = t;
-    else { p.faces = p.faces || {}; p.faces[key] = t; }
+    writeBase(p, b, t);
   };
   if (all) S.shapeFaces(p0).forEach((f) => apply(p0, f.key));
   else for (const [pi, key] of selFaces()) apply(cur.data.parts[pi], key);
   changed();
+}
+
+// ── splitting a face into pieces, each with its own texture ────────────
+// the split face of the face or piece picked: [part, base key, face, its tex]
+function splitTarget() {
+  const p = selPart();
+  const f = selFace();
+  if (!p || !f) return null;
+  const b = f.base || f.key;
+  const face = S.shapeFaces(p).find((x) => x.key === b);
+  return [p, b, face, baseTex(p, b)];
+}
+
+// the pieces of a split face after its cuts change: each new piece takes the
+// texture of the old piece under its middle
+function recut(face, old, cuts) {
+  const oldSplit = old.mode === "split" ? old : { mode: "split", cuts: [[], []], cells: { "0,0": old } };
+  const before = S.splitCells(face.pts, face.n, oldSplit);
+  const t = { mode: "split", cuts, cells: {} };
+  if (old.tag) t.tag = old.tag;
+  if (old.shade !== undefined) t.shade = old.shade;
+  const after = S.splitCells(face.pts, face.n, t);
+  const find = (xs, v) => { let k = 0; while (k < xs.length - 2 && v >= xs[k + 1]) k++; return k; };
+  for (const c of after.cells) {
+    const mx = (after.xs[c.i] + after.xs[c.i + 1]) / 2, my = (after.ys[c.j] + after.ys[c.j + 1]) / 2;
+    const oi = find(before.xs, mx), oj = find(before.ys, my);
+    const src = (oldSplit.cells || {})[`${oi},${oj}`] || { mode: "proj" };
+    const cp = clone(src);
+    delete cp.tag; delete cp.shade;
+    t.cells[c.cell] = cp;
+  }
+  return t;
+}
+
+function setCuts(cs, ct) {
+  const st = splitTarget();
+  if (!st) return;
+  const [p, b, face, whole] = st;
+  snapshot();
+  const clean = (xs) => [...new Set(xs.map((v) => Math.round(+v)).filter((v) => Number.isFinite(v) && v > 0))].sort((x, y) => x - y);
+  cs = clean(cs); ct = clean(ct);
+  if (!cs.length && !ct.length) {
+    // no cuts: one texture again, the first piece's
+    const first = whole.mode === "split" ? (whole.cells || {})["0,0"] || { mode: "proj" } : whole;
+    const t = clone(first);
+    if (whole.tag) t.tag = whole.tag;
+    if (whole.shade !== undefined) t.shade = whole.shade;
+    writeBase(p, b, t);
+    sel.face = b;
+  } else {
+    const t = recut(face, whole, [cs, ct]);
+    writeBase(p, b, t);
+    // the piece under the middle of what was picked stays picked
+    const f = selFace();
+    if (!f || !f.cell) sel.face = `${b}|0,0`;
+  }
+  sel.more = [];
+  changed();
+}
+
+function cutHalf(axis) {
+  const st = splitTarget();
+  if (!st) return;
+  const [, , face, whole] = st;
+  const info = S.splitCells(face.pts, face.n, whole.mode === "split" ? whole : { cuts: [[], []] });
+  const cuts = whole.mode === "split" ? clone(whole.cuts || [[], []]) : [[], []];
+  const f = selFace();
+  // halve the piece picked (or the whole face)
+  let i = 0, j = 0;
+  if (f && f.cell) [i, j] = f.cell.split(",").map(Number);
+  const xs = info.xs, ys = info.ys;
+  if (axis === 0) cuts[0].push(Math.round((xs[i] + xs[i + 1]) / 2));
+  else cuts[1].push(Math.round((ys[j] + ys[j + 1]) / 2));
+  setCuts(cuts[0], cuts[1]);
+}
+
+function renderSplit(f) {
+  const st = f ? splitTarget() : null;
+  $("split-tools").hidden = !st;
+  if (!st) return;
+  const [, b, face, whole] = st;
+  const split = whole.mode === "split";
+  const cuts = split ? whole.cuts || [[], []] : [[], []];
+  const set = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
+  set("sp-s", (cuts[0] || []).join(", "));
+  set("sp-t", (cuts[1] || []).join(", "));
+  const info = S.splitCells(face.pts, face.n, split ? whole : { cuts: [[], []] });
+  $("sp-size").textContent = `${Math.round(info.width)} × ${Math.round(info.height)} px`;
+  $("sp-none").disabled = !split;
+  const cells = $("cells");
+  cells.innerHTML = "";
+  if (!split) return;
+  const grid = document.createElement("div");
+  grid.className = "cellgrid";
+  grid.style.gridTemplateColumns = `repeat(${info.cols}, 1fr)`;
+  const byCell = Object.fromEntries(info.cells.map((c) => [c.cell, c]));
+  for (let j = 0; j < info.rows; j++) {
+    for (let i = 0; i < info.cols; i++) {
+      const key = `${i},${j}`;
+      const btn = document.createElement("button");
+      const t = (whole.cells || {})[key] || { mode: "proj" };
+      btn.textContent = { proj: "D", rect: "A", colour: "", uv: "O", none: "–" }[t.mode] ?? "?";
+      if (t.mode === "colour") btn.style.background = t.rgb;
+      btn.title = `piece ${i + 1}–${j + 1}`;
+      btn.disabled = !byCell[key];
+      if (f.cell === key) btn.classList.add("on");
+      btn.onclick = (e) => selectFace(sel.part, `${b}|${key}`, e.shiftKey);
+      grid.appendChild(btn);
+    }
+  }
+  cells.appendChild(grid);
 }
 
 // the texture clipboard: a face's texture, for any number of other faces
@@ -548,7 +711,7 @@ function renderPanel() {
     fs.forEach((f) => {
       const b = document.createElement("button");
       b.textContent = FACE_LABEL[f.key] || `#${+f.key + 1}`;
-      if (f.key === sel.face) b.className = "on";
+      if (f.key === splitKey(sel.face || "")[0]) b.className = "on";
       if (f.tex.mode === "none") b.style.opacity = 0.5;
       b.onclick = () => selectFace(sel.part, f.key);
       chips.appendChild(b);
@@ -558,7 +721,8 @@ function renderPanel() {
   }
   const f = selFace();
   const nsel = selFaces().length;
-  $("f-name").textContent = f ? (FACE_LABEL[f.key] || `#${+f.key + 1}`) + (nsel > 1 ? ` and ${nsel - 1} more` : "") : "— click one";
+  $("f-name").textContent = f ? faceLabel(f.key) + (nsel > 1 ? ` and ${nsel - 1} more` : "") : "— click one";
+  renderSplit(f);
   $("f-paste").disabled = !clipboard || !f;
   $("f-copy").disabled = !f;
   $("f-same").disabled = !f;
@@ -666,6 +830,12 @@ $("f-repeat").onchange = () => {
   setTex(t);
 };
 $("f-copy").onclick = copyTex;
+$("sp-v").onclick = () => cutHalf(0);
+$("sp-h").onclick = () => cutHalf(1);
+$("sp-none").onclick = () => setCuts([], []);
+for (const id of ["sp-s", "sp-t"]) {
+  $(id).addEventListener("change", () => setCuts($("sp-s").value.split(/[ ,]+/), $("sp-t").value.split(/[ ,]+/)));
+}
 $("f-paste").onclick = pasteTex;
 $("f-same").onclick = selectSameSide;
 $("f-colour").addEventListener("change", () => setTex({ mode: "colour", rgb: $("f-colour").value }));

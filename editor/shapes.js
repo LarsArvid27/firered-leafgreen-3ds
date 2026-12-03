@@ -127,13 +127,21 @@ export function autoShade(n) {
   return n[0] > 0 ? SHADE.east : SHADE.west;
 }
 
+function textures(tex) {
+  const out = [tex];
+  if (tex.mode === "split") for (const c of Object.keys(tex.cells || {}).sort()) out.push(tex.cells[c]);
+  return out;
+}
+
 export function colourList(data) {
   const out = [];
   for (const part of data.parts || []) {
     for (const f of shapeFaces(part)) {
-      if (f.tex.mode === "colour") {
-        const c = f.tex.rgb.toLowerCase();
-        if (!out.includes(c)) out.push(c);
+      for (const t of textures(f.tex)) {
+        if (t.mode === "colour") {
+          const c = t.rgb.toLowerCase();
+          if (!out.includes(c)) out.push(c);
+        }
       }
     }
   }
@@ -189,7 +197,49 @@ function clip2d(poly, axis, value, keepGreater) {
 // A face as the pieces it is drawn in: [{pts, uvs, tris}] - one, but for an
 // area repeated pixel for pixel (rect + repeat): tiles of the area's size
 // from the face's top-left corner (voxel_edit.face_pieces)
+// A split face's cells: [{cell: "i,j", pts}] - column i from the face's left,
+// row j from its top; tex.cuts = [[from the left], [from the top]] in pixels
+export function splitCells(pts, n, tex) {
+  const [right, up] = frame(n);
+  const d = dot(pts[0], n);
+  const p2 = pts.map((p) => [dot(p, right), dot(p, up)]);
+  const s0 = Math.min(...p2.map((p) => p[0])), s1 = Math.max(...p2.map((p) => p[0]));
+  const t0 = Math.min(...p2.map((p) => p[1])), t1 = Math.max(...p2.map((p) => p[1]));
+  const cuts = tex.cuts || [[], []];
+  const cs = cuts[0] || [], ct = cuts[1] || [];
+  const xs = [s0, ...cs.filter((c) => c > 0 && c < s1 - s0).map((c) => s0 + c).sort((a, b) => a - b), s1];
+  const ys = [t1, ...ct.filter((c) => c > 0 && c < t1 - t0).map((c) => t1 - c).sort((a, b) => b - a), t0];
+  const out = [];
+  for (let j = 0; j < ys.length - 1; j++) {
+    for (let i = 0; i < xs.length - 1; i++) {
+      let poly = p2;
+      for (const [axis, value, keep] of [[0, xs[i], true], [0, xs[i + 1], false], [1, ys[j + 1], true], [1, ys[j], false]]) {
+        if (!poly.length) break;
+        poly = clip2d(poly, axis, value, keep);
+      }
+      if (poly.length < 3) continue;
+      let area = 0;
+      for (let k = 0; k < poly.length; k++) {
+        const a = poly[k], b = poly[(k + 1) % poly.length];
+        area += a[0] * b[1] - b[0] * a[1];
+      }
+      if (Math.abs(area) < 1e-9) continue;
+      out.push({ cell: `${i},${j}`, i, j, pts: poly.map(([sp, tp]) => [0, 1, 2].map((k) => sp * right[k] + tp * up[k] + d * n[k])) });
+    }
+  }
+  return { cells: out, cols: xs.length - 1, rows: ys.length - 1, width: s1 - s0, height: t1 - t0, xs: xs.map((x) => x - s0), ys: ys.map((y) => t1 - y) };
+}
+
 export function facePieces(pts, n, tex, colourUV) {
+  if (tex.mode === "split") {
+    const out = [];
+    for (const c of splitCells(pts, n, tex).cells) {
+      const sub = (tex.cells || {})[c.cell] || { mode: "proj" };
+      if (sub.mode === "none") continue;
+      for (const pc of facePieces(c.pts, n, sub, colourUV)) out.push({ ...pc, cell: c.cell });
+    }
+    return out;
+  }
   if (!(tex.mode === "rect" && tex.repeat)) return [{ pts, uvs: faceUVs(pts, n, tex, colourUV), tris: tex.tris || null }];
   const [right, up] = frame(n);
   const d = dot(pts[0], n);
@@ -303,7 +353,7 @@ export function buildArrays(data, artW, artH, gba = false) {
             uv.push(pc.uvs[i][0] / artW, pc.uvs[i][1] / H);
             col.push(shade, shade, shade);
           }
-          owner.push([pi, f.key]);
+          owner.push([pi, pc.cell ? `${f.key}|${pc.cell}` : f.key]);
         }
       }
     }
