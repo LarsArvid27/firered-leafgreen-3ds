@@ -261,6 +261,10 @@ function onPointerDown(e) {
   if (!h) return;          // the empty view: the orbit turns it
   e.preventDefault();
   controls.enabled = false;
+  if (knife.on) {
+    startKnife(e, h);
+    return;
+  }
   if (e.shiftKey) {
     selectFace(h.pi, h.key, true);
     window.addEventListener("pointerup", () => { controls.enabled = true; }, { once: true });
@@ -282,6 +286,92 @@ function onPointerDown(e) {
   });
   window.addEventListener("pointermove", onDragMove);
   window.addEventListener("pointerup", onDragEnd, { once: true });
+}
+
+// ── the knife: draw a line over a face to cut it there ─────────────────
+// Its line is laid across the face's left-right or top-bottom, whichever way
+// it was drawn more, at the pixel where it was drawn (a split face's cuts).
+const knife = { on: false, drag: null, line: null, help: $("vp-help-knife").innerHTML };
+function setKnife(on) {
+  knife.on = on;
+  $("btn-knife").classList.toggle("on", on);
+  renderer.domElement.style.cursor = on ? "crosshair" : "";
+  $("vp-help-knife").hidden = !on;
+  $("vp-help-knife").innerHTML = knife.help;
+  $("vp-help").hidden = on;
+  clearKnifeLine();
+}
+function clearKnifeLine() {
+  if (knife.line) { modelGroup.remove(knife.line); knife.line.geometry.dispose(); knife.line = null; }
+}
+function knifeFrame(part, key) {
+  const [b] = splitKey(key);
+  const f = S.shapeFaces(part).find((x) => x.key === b);
+  if (!f) return null;
+  const [right, up] = S.frame(f.n);
+  const p2 = f.pts.map((p) => [S.dot(p, right), S.dot(p, up)]);
+  const s0 = Math.min(...p2.map((p) => p[0])), s1 = Math.max(...p2.map((p) => p[0]));
+  const t0 = Math.min(...p2.map((p) => p[1])), t1 = Math.max(...p2.map((p) => p[1]));
+  const d = S.dot(f.pts[0], f.n);
+  const at = (sp, tp) => new THREE.Vector3(...[0, 1, 2].map((k) => sp * right[k] + tp * up[k] + d * f.n[k] + f.n[k] * 0.3));
+  return { f, b, right, up, s0, s1, t0, t1, d, at,
+    plane: new THREE.Plane(new THREE.Vector3(...f.n), -d) };
+}
+function knifeCut(fr, a, b) {
+  // the cut the line from a to b (points on the face's plane) makes
+  const sa = a.dot(new THREE.Vector3(...fr.right)), ta = a.dot(new THREE.Vector3(...fr.up));
+  const sb = b.dot(new THREE.Vector3(...fr.right)), tb = b.dot(new THREE.Vector3(...fr.up));
+  if (Math.abs(sb - sa) >= Math.abs(tb - ta)) {
+    // drawn across: a line from left to right, so many pixels from the top
+    const v = Math.round(fr.t1 - (ta + tb) / 2);
+    return { axis: 1, v, ends: [fr.at(fr.s0, fr.t1 - v), fr.at(fr.s1, fr.t1 - v)] };
+  }
+  const v = Math.round((sa + sb) / 2 - fr.s0);
+  return { axis: 0, v, ends: [fr.at(fr.s0 + v, fr.t0), fr.at(fr.s0 + v, fr.t1)] };
+}
+function startKnife(e, h) {
+  const part = cur.data.parts[h.pi];
+  const fr = knifeFrame(part, h.key);
+  if (!fr) { controls.enabled = true; return; }
+  selectFace(h.pi, h.key);
+  knife.drag = { fr, a: h.point.clone(), b: h.point.clone(), pi: h.pi, key: h.key };
+  const mv = (ev) => {
+    const r = renderer.domElement.getBoundingClientRect();
+    const m = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(m, camera);
+    const p = new THREE.Vector3();
+    if (!ray.ray.intersectPlane(fr.plane, p)) return;
+    knife.drag.b = p;
+    const cut = knifeCut(fr, knife.drag.a, p);
+    clearKnifeLine();
+    // a red strip a pixel wide where the cut goes (a GL line is too thin)
+    const w = new THREE.Vector3(...(cut.axis ? fr.up : fr.right)).multiplyScalar(0.5);
+    const [e0, e1] = cut.ends;
+    const q = [e0.clone().sub(w), e1.clone().sub(w), e1.clone().add(w), e0.clone().add(w)];
+    const g = new THREE.BufferGeometry().setFromPoints([q[0], q[1], q[2], q[0], q[2], q[3]]);
+    knife.line = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xff3b3b, depthTest: false, side: THREE.DoubleSide }));
+    knife.line.renderOrder = 10;
+    modelGroup.add(knife.line);
+    $("vp-help-knife").textContent = cut.axis ? `Cut ─ ${cut.v} px from the top` : `Cut │ ${cut.v} px from the left`;
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", mv);
+    controls.enabled = true;
+    const d = knife.drag;
+    knife.drag = null;
+    clearKnifeLine();
+    setKnife(true);
+    if (!d || d.a.distanceTo(d.b) < 2) return;      // a click, not a line
+    const cut = knifeCut(d.fr, d.a, d.b);
+    const size = cut.axis ? d.fr.t1 - d.fr.t0 : d.fr.s1 - d.fr.s0;
+    if (cut.v <= 0 || cut.v >= size) return;
+    const whole = baseTex(cur.data.parts[d.pi], d.fr.b);
+    const cuts = whole.mode === "split" ? clone(whole.cuts || [[], []]) : [[], []];
+    cuts[cut.axis].push(cut.v);
+    setCuts(cuts[0], cuts[1]);
+  };
+  window.addEventListener("pointermove", mv);
+  window.addEventListener("pointerup", up, { once: true });
 }
 
 function onDragMove(e) {
@@ -1320,6 +1410,7 @@ $("add-wedge").onclick = () => addPart("wedge");
 $("add-gable").onclick = () => addPart("gable");
 $("btn-dup").onclick = duplicatePart;
 $("btn-del").onclick = deletePart;
+$("btn-knife").onclick = () => setKnife(!knife.on);
 for (const k of ["front", "side", "top", "free"]) $("view-" + k).onclick = () => setView(k);
 
 window.addEventListener("keydown", (e) => {
@@ -1338,6 +1429,8 @@ window.addEventListener("keydown", (e) => {
   const map = { ArrowLeft: [0, -step], ArrowRight: [0, step], ArrowUp: [2, -step], ArrowDown: [2, step], PageUp: [1, step], PageDown: [1, -step] };
   if (map[e.key] && selPart()) { e.preventDefault(); nudge(...map[e.key]); }
   if (e.key === "f") setView("free");
+  if (e.key === "k" || e.key === "K") setKnife(!knife.on);
+  if (e.key === "Escape" && knife.on) setKnife(false);
 });
 window.addEventListener("beforeunload", (e) => { if (cur && cur.dirty) { e.preventDefault(); e.returnValue = ""; } });
 
