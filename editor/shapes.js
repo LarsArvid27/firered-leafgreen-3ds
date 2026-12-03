@@ -1,0 +1,261 @@
+// The editor's geometry: the same as scripts/voxel_edit.py, which the
+// generator builds the game's models with. Change both together.
+//
+// Coordinates are the model's pixels: x east, y up, z south.
+
+export const SIDES = ["top", "bottom", "front", "back", "east", "west"];
+export const SIDE_NORMAL = {
+  top: [0, 1, 0], bottom: [0, -1, 0], front: [0, 0, 1],
+  back: [0, 0, -1], east: [1, 0, 0], west: [-1, 0, 0],
+};
+export const SHADE = { art: 1.0, west: 0.80, east: 0.72, back: 0.66 };
+
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const norm = (a) => {
+  const n = Math.sqrt(dot(a, a));
+  return n > 1e-12 ? [a[0] / n, a[1] / n, a[2] / n] : [0, 0, 0];
+};
+export { dot, sub, cross, norm };
+
+export function polyNormal(pts) {
+  const n = [0, 0, 0];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+    n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+    n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+  }
+  return norm(n);
+}
+
+export function frame(n) {
+  let up;
+  if (Math.abs(n[1]) > 0.999) up = n[1] > 0 ? [0, 0, -1] : [0, 0, 1];
+  else up = norm(sub([0, 1, 0], [n[0] * n[1], n[1] * n[1], n[2] * n[1]]));
+  return [cross(up, n), up];
+}
+
+export function corners(lo, hi, side) {
+  const [x0, y0, z0] = lo, [x1, y1, z1] = hi;
+  return {
+    top: [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]],
+    bottom: [[x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0]],
+    front: [[x0, y1, z1], [x1, y1, z1], [x1, y0, z1], [x0, y0, z1]],
+    back: [[x1, y1, z0], [x0, y1, z0], [x0, y0, z0], [x1, y0, z0]],
+    east: [[x1, y1, z1], [x1, y1, z0], [x1, y0, z0], [x1, y0, z1]],
+    west: [[x0, y1, z0], [x0, y1, z1], [x0, y0, z1], [x0, y0, z0]],
+  }[side];
+}
+
+const PROJ = { mode: "proj" };
+
+function outward(fs, textures, lo, hi) {
+  const c = [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2);
+  return fs.map(([key, pts]) => {
+    let n = polyNormal(pts);
+    const mid = [0, 1, 2].map((i) => pts.reduce((s, p) => s + p[i], 0) / pts.length);
+    if (dot(n, sub(mid, c)) < 0) n = [-n[0], -n[1], -n[2]];
+    return { key, pts, n, tex: textures[key] || PROJ };
+  });
+}
+
+// A part's faces: [{key, pts, n (outward), tex}]
+export function shapeFaces(part) {
+  const t = part.type || "box";
+  const faces = part.faces || {};
+  if (t === "mesh") {
+    const [dx, dy, dz] = part.offset || [0, 0, 0];
+    const all = faces.flatMap((f) => f.verts);
+    const c = [0, 1, 2].map((i) => all.reduce((s, p) => s + p[i], 0) / Math.max(1, all.length));
+    return faces.map((f, k) => {
+      let n = polyNormal(f.verts);
+      const mid = [0, 1, 2].map((i) => f.verts.reduce((s, p) => s + p[i], 0) / f.verts.length);
+      if (dot(n, sub(mid, c)) < -1e-9) n = [-n[0], -n[1], -n[2]];
+      return { key: String(k), pts: f.verts.map((p) => [p[0] + dx, p[1] + dy, p[2] + dz]), n, tex: f.tex || PROJ };
+    });
+  }
+  const lo = part.min, hi = part.max;
+  const [x0, y0, z0] = lo, [x1, y1, z1] = hi;
+  if (t === "box") {
+    return SIDES.map((s) => ({ key: s, pts: corners(lo, hi, s), n: SIDE_NORMAL[s], tex: faces[s] || PROJ }));
+  }
+  if (t === "wedge") {
+    const rise = part.rise || "n";
+    const [t0, t1, l0, l1] = {
+      n: [[x0, y0, z0], [x1, y0, z0], [x0, y0, z1], [x1, y0, z1]],
+      s: [[x0, y0, z1], [x1, y0, z1], [x0, y0, z0], [x1, y0, z0]],
+      w: [[x0, y0, z0], [x0, y0, z1], [x1, y0, z0], [x1, y0, z1]],
+      e: [[x1, y0, z0], [x1, y0, z1], [x0, y0, z0], [x0, y0, z1]],
+    }[rise];
+    const u0 = [t0[0], y1, t0[2]], u1 = [t1[0], y1, t1[2]];
+    return outward([
+      ["tall", [t0, t1, u1, u0]],
+      ["slope", [u0, u1, l1, l0]],
+      ["bottom", [t0, t1, l1, l0]],
+      ["side_a", [t0, u0, l0]],
+      ["side_b", [t1, u1, l1]],
+    ], faces, lo, hi);
+  }
+  if (t === "gable") {
+    let fs;
+    if ((part.ridge || "x") === "x") {
+      const zm = (z0 + z1) / 2, r0 = [x0, y1, zm], r1 = [x1, y1, zm];
+      fs = [["slope_a", [r0, r1, [x1, y0, z1], [x0, y0, z1]]],
+        ["slope_b", [r1, r0, [x0, y0, z0], [x1, y0, z0]]],
+        ["end_a", [[x0, y0, z0], r0, [x0, y0, z1]]],
+        ["end_b", [[x1, y0, z1], r1, [x1, y0, z0]]],
+        ["bottom", [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]]]];
+    } else {
+      const xm = (x0 + x1) / 2, r0 = [xm, y1, z0], r1 = [xm, y1, z1];
+      fs = [["slope_a", [r1, r0, [x1, y0, z0], [x1, y0, z1]]],
+        ["slope_b", [r0, r1, [x0, y0, z1], [x0, y0, z0]]],
+        ["end_a", [[x1, y0, z1], r1, [x0, y0, z1]]],
+        ["end_b", [[x0, y0, z0], r0, [x1, y0, z0]]],
+        ["bottom", [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]]]];
+    }
+    return outward(fs, faces, lo, hi);
+  }
+  throw new Error("unknown part type " + t);
+}
+
+export function autoShade(n) {
+  const ax = [0, 1, 2].reduce((b, i) => (Math.abs(n[i]) > Math.abs(n[b]) ? i : b), 0);
+  if (ax === 1) return SHADE.art;
+  if (ax === 2) return n[2] > 0 ? SHADE.art : SHADE.back;
+  return n[0] > 0 ? SHADE.east : SHADE.west;
+}
+
+export function colourList(data) {
+  const out = [];
+  for (const part of data.parts || []) {
+    for (const f of shapeFaces(part)) {
+      if (f.tex.mode === "colour") {
+        const c = f.tex.rgb.toLowerCase();
+        if (!out.includes(c)) out.push(c);
+      }
+    }
+  }
+  return out;
+}
+
+// {colour: texel centre} and the rows they take, as voxel_edit.edited_art
+export function colourLayout(artW, artH, data) {
+  const cols = colourList(data);
+  const perRow = Math.max(1, Math.floor(artW / 2));
+  const uv = {};
+  cols.forEach((c, k) => { uv[c] = [(k % perRow) * 2 + 1, artH + Math.floor(k / perRow) * 2 + 1]; });
+  const rows = cols.length ? Math.ceil(cols.length / perRow) : 0;
+  return { uv, cols, height: artH + 2 * rows, perRow };
+}
+
+export function faceUVs(pts, n, tex, colourUV) {
+  const mode = tex.mode || "proj";
+  if (mode === "proj") return pts.map((p) => [p[0], p[2] - p[1]]);
+  if (mode === "uv") return tex.uv.map((t) => [t[0], t[1]]);
+  if (mode === "colour") { const c = colourUV[tex.rgb.toLowerCase()]; return pts.map(() => c); }
+  if (mode === "rect") {
+    const [right, up] = frame(n);
+    const s = pts.map((p) => dot(p, right)), t = pts.map((p) => dot(p, up));
+    const s0 = Math.min(...s), s1 = Math.max(...s), t0 = Math.min(...t), t1 = Math.max(...t);
+    const [u0, v0, u1, v1] = tex.rect;
+    return pts.map((_, i) => {
+      let a = s1 > s0 ? (s[i] - s0) / (s1 - s0) : 0;
+      let b = t1 > t0 ? (t1 - t[i]) / (t1 - t0) : 0;
+      if (tex.flip) a = 1 - a;
+      for (let k = 0; k < ((tex.rot || 0) % 4 + 4) % 4; k++) [a, b] = [1 - b, a];
+      return [u0 + a * (u1 - u0), v0 + b * (v1 - v0)];
+    });
+  }
+  throw new Error("unknown texture mode " + mode);
+}
+
+export function triangulate(pts, n) {
+  const [right, up] = frame(n);
+  const p2 = pts.map((p) => [dot(p, right), dot(p, up)]);
+  let idx = pts.map((_, i) => i);
+  let area = 0;
+  for (let i = 0; i < p2.length; i++) {
+    const a = p2[i], b = p2[(i + 1) % p2.length];
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  if (area < 0) idx.reverse();
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const inside = (p, a, b, c) => cr(a, b, p) >= -1e-9 && cr(b, c, p) >= -1e-9 && cr(c, a, p) >= -1e-9;
+  const same = (p, q) => p[0] === q[0] && p[1] === q[1];
+  const tris = [];
+  let guard = 0;
+  while (idx.length > 3 && guard++ < 10000) {
+    let cut = false;
+    for (let k = 0; k < idx.length; k++) {
+      const i0 = idx[(k - 1 + idx.length) % idx.length], i1 = idx[k], i2 = idx[(k + 1) % idx.length];
+      const a = p2[i0], b = p2[i1], c = p2[i2];
+      const c3 = cr(a, b, c);
+      if (Math.abs(c3) < 1e-9) { idx.splice(k, 1); cut = true; break; }
+      if (c3 < 0) continue;
+      let blocked = false;
+      for (const j of idx) {
+        if (j === i0 || j === i1 || j === i2) continue;
+        const p = p2[j];
+        if (same(p, a) || same(p, b) || same(p, c)) continue;
+        if (inside(p, a, b, c)) { blocked = true; break; }
+      }
+      if (blocked) continue;
+      tris.push([i0, i1, i2]);
+      idx.splice(k, 1);
+      cut = true;
+      break;
+    }
+    if (!cut) break;
+  }
+  if (idx.length === 3) {
+    const [a, b, c] = idx.map((i) => p2[i]);
+    if (Math.abs(cr(a, b, c)) > 1e-9) tris.push([...idx]);
+  } else if (idx.length > 3) {
+    for (let k = 1; k < idx.length - 1; k++) tris.push([idx[0], idx[k], idx[k + 1]]);
+  }
+  return tris;
+}
+
+// Everything a renderer needs: flat arrays, and which part and face each
+// triangle is
+// gba: only what the GBA's view is judged on (not the real depth behind the
+// drawing: tags ~depth, ~behind - vb.ortho_check)
+export function buildArrays(data, artW, artH, gba = false) {
+  const lay = colourLayout(artW, artH, data);
+  const H = lay.height;
+  const pos = [], uv = [], col = [], owner = [];
+  (data.parts || []).forEach((part, pi) => {
+    for (const f of shapeFaces(part)) {
+      if (f.tex.mode === "none" || f.pts.length < 3) continue;
+      if (gba && f.tex.tag && (f.tex.tag.includes("~depth") || f.tex.tag.includes("~behind"))) continue;
+      const shade = f.tex.shade ?? autoShade(f.n);
+      let uvs;
+      try { uvs = faceUVs(f.pts, f.n, f.tex, lay.uv); } catch (e) { continue; }
+      const tris = f.tex.tris || triangulate(f.pts, f.n);
+      for (const t of tris) {
+        for (const i of t) {
+          pos.push(f.pts[i][0], f.pts[i][1], f.pts[i][2]);
+          uv.push(uvs[i][0] / artW, uvs[i][1] / H);
+          col.push(shade, shade, shade);
+        }
+        owner.push([pi, f.key]);
+      }
+    }
+  });
+  return { pos, uv, col, owner, height: H, colours: lay };
+}
+
+export function bounds(part) {
+  if (part.type === "mesh") {
+    const [dx, dy, dz] = part.offset || [0, 0, 0];
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const f of part.faces) for (const p of f.verts) {
+      lo[0] = Math.min(lo[0], p[0] + dx); lo[1] = Math.min(lo[1], p[1] + dy); lo[2] = Math.min(lo[2], p[2] + dz);
+      hi[0] = Math.max(hi[0], p[0] + dx); hi[1] = Math.max(hi[1], p[1] + dy); hi[2] = Math.max(hi[2], p[2] + dz);
+    }
+    return [lo, hi];
+  }
+  return [part.min.slice(), part.max.slice()];
+}

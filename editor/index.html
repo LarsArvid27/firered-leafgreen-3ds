@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Model editor · FireRed &amp; LeafGreen 3DS</title>
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js",
+               "three/addons/": "./vendor/addons/" } }
+</script>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="side-head">
+      <h1>Models</h1>
+      <button id="btn-new" class="primary" title="Make a new model from an area of a map">+ New</button>
+    </div>
+    <input id="search" type="search" placeholder="Search models or maps…" autocomplete="off">
+    <div id="filters" class="chips">
+      <button data-f="all" class="on">All</button>
+      <button data-f="outdoor">Outdoor</button>
+      <button data-f="interior">Rooms</button>
+      <button data-f="edited">Edited</button>
+    </div>
+    <div id="list"><div class="muted pad">Loading…</div></div>
+  </aside>
+
+  <main id="main">
+    <header id="topbar">
+      <div id="title"><span id="model-name" class="muted">No model open</span><span id="badges"></span></div>
+      <div class="tools">
+        <button id="btn-undo" title="Undo (Ctrl+Z)">↶</button>
+        <button id="btn-redo" title="Redo (Ctrl+Shift+Z)">↷</button>
+        <span class="sep"></span>
+        <button id="btn-revert" title="Throw the edits away: back to the model as the generator builds it">Revert</button>
+        <button id="btn-save" class="primary" title="Save (Ctrl+S)">Save</button>
+      </div>
+    </header>
+
+    <section id="viewport-wrap">
+      <div id="viewport"></div>
+      <div id="vp-tools">
+        <button id="add-box" title="Add a box">▣ Box</button>
+        <button id="add-wedge" title="Add a wedge: a box sloping down to one side">◺ Wedge</button>
+        <button id="add-gable" title="Add a gable roof">⌂ Roof</button>
+        <span class="sep"></span>
+        <button id="btn-dup" title="Duplicate the part (Ctrl+D)">⧉</button>
+        <button id="btn-del" title="Delete the part (Delete)">🗑</button>
+        <span class="sep"></span>
+        <button id="view-front" title="Look from the front">Front</button>
+        <button id="view-side" title="Look from the side">Side</button>
+        <button id="view-top" title="Look from above">Top</button>
+        <button id="view-free" title="Look from a corner">3D</button>
+      </div>
+      <div id="vp-help">
+        <b>Click</b> a face to pick it · <b>drag a face</b> to push or pull it ·
+        <b>Alt+drag</b> moves the part · <b>right-drag</b> turns the view ·
+        <b>wheel</b> zooms · <b>arrows / PgUp / PgDn</b> nudge a pixel (Shift: 4)
+      </div>
+      <div id="compass">N ↑</div>
+    </section>
+
+    <section id="previews">
+      <div class="preview">
+        <div class="phead">
+          <b>In game</b>
+          <label>Tilt <input id="g-pitch" type="range" min="20" max="75" value="40"></label>
+          <label>Zoom <input id="g-zoom" type="range" min="4" max="20" value="9" step="0.5"></label>
+          <button id="g-left" title="Turn">⟲</button><button id="g-right" title="Turn">⟳</button>
+          <button id="g-reset">Reset</button>
+        </div>
+        <div id="gameview"></div>
+        <div class="muted small" id="g-note">Drag to look round the map.</div>
+      </div>
+      <div class="preview">
+        <div class="phead">
+          <b>2D check</b> <span class="muted small">the GBA's view of your model against the drawing</span>
+          <button id="btn-check" title="Run the same check the build runs">Exact check</button>
+        </div>
+        <div id="gba">
+          <figure><canvas id="gba-draw"></canvas><figcaption>Drawing</figcaption></figure>
+          <figure><canvas id="gba-model"></canvas><figcaption>Your model</figcaption></figure>
+          <figure><canvas id="gba-diff"></canvas><figcaption id="gba-diff-cap">Differences</figcaption></figure>
+        </div>
+        <div id="check-result" class="small"></div>
+      </div>
+    </section>
+  </main>
+
+  <aside id="panel">
+    <section>
+      <h2>Parts</h2>
+      <div id="parts"></div>
+    </section>
+    <section id="part-props" hidden>
+      <h2>Part</h2>
+      <label class="row">Name <input id="p-name" type="text"></label>
+      <div id="p-shape">
+        <div class="xyz-h"><span></span><span>x (east)</span><span>y (up)</span><span>z (south)</span></div>
+        <div class="xyz"><span>From</span><input id="p-x0" type="number" step="1"><input id="p-y0" type="number" step="1"><input id="p-z0" type="number" step="1"></div>
+        <div class="xyz"><span>Size</span><input id="p-w" type="number" step="1" min="1"><input id="p-h" type="number" step="1" min="1"><input id="p-d" type="number" step="1" min="1"></div>
+        <label class="row" id="p-rise-row">Tall side
+          <select id="p-rise"><option value="n">North</option><option value="s">South</option><option value="w">West</option><option value="e">East</option></select>
+        </label>
+        <label class="row" id="p-ridge-row">Ridge runs
+          <select id="p-ridge"><option value="x">West–east</option><option value="z">North–south</option></select>
+        </label>
+      </div>
+      <div id="p-mesh">
+        <div class="xyz-h"><span></span><span>x</span><span>y</span><span>z</span></div>
+        <div class="xyz"><span>Moved</span><input id="p-ox" type="number" step="1"><input id="p-oy" type="number" step="1"><input id="p-oz" type="number" step="1"></div>
+        <div class="row"><button id="p-tobox" title="Replace these faces with one box as big as they are">Replace with a box</button></div>
+        <p class="muted small">Read off the generated model: its faces keep their shape. Move it, retexture or hide faces, or replace it with boxes.</p>
+      </div>
+    </section>
+    <section id="face-props" hidden>
+      <h2>Face <span id="f-name" class="muted"></span></h2>
+      <div id="faces" class="chips wrap"></div>
+      <div id="modes" class="seg">
+        <button data-m="proj" title="The drawing as the GBA shows it at this spot">Drawing</button>
+        <button data-m="rect" title="Pick an area of the art below and stretch it over the face">Area</button>
+        <button data-m="colour" title="One colour">Colour</button>
+        <button data-m="uv" title="As the generator textured it">Original</button>
+        <button data-m="none" title="No face here">Hidden</button>
+      </div>
+      <div class="row small">
+        <button id="f-all" title="Give every face of this part this texture">Use on all faces of the part</button>
+      </div>
+      <div id="rect-tools" class="row small" hidden>
+        <button id="f-rotl" title="Turn left">⟲</button>
+        <button id="f-rotr" title="Turn right">⟳</button>
+        <button id="f-flip" title="Mirror">⇋</button>
+        <span id="f-rect" class="muted"></span>
+      </div>
+      <div id="colour-tools" class="row small" hidden>
+        <input id="f-colour" type="color"> <span class="muted">or click a pixel below</span>
+      </div>
+      <div class="row small">
+        Shade <select id="f-shade">
+          <option value="">Automatic</option><option value="1">1.00 (lit)</option>
+          <option value="0.8">0.80 (west)</option><option value="0.72">0.72 (east)</option>
+          <option value="0.66">0.66 (back)</option>
+        </select>
+      </div>
+    </section>
+    <section id="art-section" hidden>
+      <h2>Art <span class="muted small" id="art-hint"></span></h2>
+      <div class="row small">
+        <button id="art-zoom-out">−</button><button id="art-zoom-in">+</button>
+        <span class="muted" id="art-pos"></span>
+      </div>
+      <div id="art-wrap"><canvas id="art"></canvas></div>
+    </section>
+  </aside>
+</div>
+
+<dialog id="new-dialog">
+  <form method="dialog" id="new-form">
+    <h2>New model</h2>
+    <p class="muted small">Pick a map, then drag over the cells the model stands on. It stands wherever the maps draw those cells the same.</p>
+    <div class="row">
+      <input id="new-layout" list="layout-list" placeholder="Map, e.g. PALLET_TOWN" autocomplete="off">
+      <datalist id="layout-list"></datalist>
+      <button type="button" id="new-load">Show</button>
+    </div>
+    <div id="new-map-wrap"><canvas id="new-map"></canvas></div>
+    <div class="row">
+      <label>Name <input id="new-name" placeholder="e.g. k_pallet_sign_post" pattern="[a-z][a-z0-9_]{1,47}"></label>
+      <span id="new-rect" class="muted small">no cells picked</span>
+    </div>
+    <div class="row end">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button id="new-create" class="primary" value="default">Create</button>
+    </div>
+    <div id="new-error" class="error small"></div>
+  </form>
+</dialog>
+
+<div id="toast"></div>
+<div id="loading"><div><div class="spinner"></div><div id="loading-text">Starting…</div></div></div>
+<script src="./web.js"></script>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
