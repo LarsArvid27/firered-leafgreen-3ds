@@ -48,6 +48,7 @@
         <button id="btn-dup" title="Duplicate the part (Ctrl+D)">⧉</button>
         <button id="btn-del" title="Delete the part (Delete)">🗑</button>
         <span class="sep"></span>
+        <button id="btn-extrude" title="Extrude the faces picked (or Ctrl/Cmd + drag a face in the view)">⇡ Extrude</button>
         <button id="btn-knife" title="Knife (K): draw a line over a face to cut it into pieces">✂ Knife</button>
         <span class="sep"></span>
         <button id="view-front" title="Look from the front">Front</button>
@@ -57,7 +58,7 @@
       </div>
       <div id="vp-help">
         <b>Click</b> a face to pick it (<b>Shift</b> + pass over: several) · <b>drag a face</b> to push or pull it ·
-        <b>Alt+drag</b> moves the part · <b>right-drag</b> turns the view ·
+        <b>Ctrl/Cmd+drag</b> extrudes · <b>Alt+drag</b> moves the part · <b>right-drag</b> turns the view ·
         <b>wheel</b> zooms · <b>arrows / PgUp / PgDn</b> nudge a pixel (Shift: 4)
       </div>
       <div id="vp-help-knife" hidden>Knife: <b>draw a line over a face</b> to cut it there (across or down, at the pixel) · <b>K</b> or <b>Esc</b> to stop</div>
@@ -113,6 +114,10 @@
           <select id="p-ridge"><option value="x">West–east</option><option value="z">North–south</option></select>
         </label>
       </div>
+      <div id="p-prism" hidden>
+        <label class="row">Comes out <input id="p-depth" type="number" step="1" min="1" style="width:80px"> px</label>
+        <p class="muted small">Pulled out of a face. Drag its end (or Ctrl/Cmd+drag any face) to pull it further.</p>
+      </div>
       <div id="p-mesh">
         <div class="xyz-h"><span></span><span>x</span><span>y</span><span>z</span></div>
         <div class="xyz"><span>Moved</span><input id="p-ox" type="number" step="1"><input id="p-oy" type="number" step="1"><input id="p-oz" type="number" step="1"></div>
@@ -136,6 +141,7 @@
         <button id="f-same" title="Pick every face of the model that looks the same way as this one">Pick the whole side</button>
       </div>
       <div class="row small">
+        <button id="f-extrude" title="Pull the faces picked out into new parts, 4 px (or Ctrl/Cmd + drag a face)">Extrude</button>
         <button id="f-fuse" title="Fuse the faces picked into one: pieces of one cut face, or faces of one generated part, side by side">Fuse</button>
         <button id="f-unfuse" title="Make the fused pieces separate pieces again">Unfuse</button>
       </div>

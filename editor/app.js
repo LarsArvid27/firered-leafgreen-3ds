@@ -267,6 +267,13 @@ function onPointerDown(e) {
     startKnife(e, h);
     return;
   }
+  if (e.ctrlKey || e.metaKey) {
+    // Ctrl (Cmd) + drag: pull a new part out of the face
+    const made = extrudeFace(h.pi, h.key, 1, true);
+    if (made) { startDepthDrag(e, made.pi, made.key, made.before); return; }
+    controls.enabled = true;
+    return;
+  }
   if (e.shiftKey) {
     selectFace(h.pi, h.key, true);
     window.addEventListener("pointerup", () => { controls.enabled = true; }, { once: true });
@@ -274,6 +281,10 @@ function onPointerDown(e) {
   }
   selectFace(h.pi, h.key);
   const part = cur.data.parts[h.pi];
+  if (part.type === "prism" && splitKey(h.key)[0] === "cap" && !e.altKey) {
+    startDepthDrag(e, h.pi, h.key, JSON.stringify(cur.data));
+    return;
+  }
   const f = faceOf(part, h.key);
   const dom = (n) => [0, 1, 2].reduce((b, i) => (Math.abs(n[i]) > Math.abs(n[b]) ? i : b), 0);
   const move = e.altKey || part.type === "mesh";
@@ -396,7 +407,10 @@ function onDragMove(e) {
   drag.moved = true;
   const part = cur.data.parts[sel.part];
   const o = drag.orig, ax = drag.ax, s = drag.sign;
-  if (part.type === "mesh" || drag.move) {
+  if (drag.depth) {
+    // a pulled-out face: how far it comes out
+    part.depth = Math.max(1, o.depth + d);
+  } else if (part.type === "mesh" || part.type === "prism" || drag.move) {
     shiftPart(part, o, ax, d * s);
   } else {
     part.min = o.min.slice(); part.max = o.max.slice();
@@ -415,6 +429,7 @@ function onDragEnd() {
     changed();
   }
   drag.on = false;
+  drag.depth = false;
 }
 
 // ── edits ──────────────────────────────────────────────────────────────
@@ -546,7 +561,7 @@ function spreadGroup(f, whole, grp) {
 }
 function faceLabel(key) {
   const [b, c] = splitKey(key);
-  const name = FACE_LABEL[b] || `#${+b + 1}`;
+  const name = FACE_LABEL[b] || (b.startsWith("side_") ? `Side ${+b.slice(5) + 1}` : `#${+b + 1}`);
   if (!c) return name;
   const [i, j] = c.split(",").map(Number);
   return `${name}, piece ${i + 1}–${j + 1}`;
@@ -878,6 +893,111 @@ renderer.domElement.addEventListener("pointermove", (e) => {
   });
 });
 
+// ── extruding: a face pulled out into a new part ───────────────────────
+// A face looking along an axis comes out as a box; any other as a prism (its
+// outline moved along it). The new end shows what the face showed there; the
+// side it stands on is hidden, flat against the face.
+const BOX_SIDE = { "0,1": "east", "0,-1": "west", "1,1": "top", "1,-1": "bottom", "2,1": "front", "2,-1": "back" };
+const OPPOSITE = { east: "west", west: "east", top: "bottom", bottom: "top", front: "back", back: "front" };
+
+function capTexture(f, lf, depth, capPts) {
+  // the texels the face showed, at the new end's corners (an outward move
+  // changes where the drawing reads, the look must not)
+  const tex = f.tex || { mode: "proj" };
+  if (tex.mode === "colour" || tex.mode === "none") return clone(tex);
+  if (tex.mode === "split") { const t = clone(tex); delete t.tag; delete t.shade; return t; }
+  const back = capPts.map((q) => q.map((c, k) => c - lf.n[k] * depth));
+  const t = S.pieceTex(tex.mode === "proj" ? { mode: "uv", uv: S.faceUVs(lf.pts, lf.n, { mode: "proj" }, {}) } : tex,
+    lf.pts, lf.n, back);
+  if (t.mode === "rect" && !t.repeat) {
+    // an area: kept as an area, it moves with the end
+    delete t.tag; delete t.shade;
+    return t;
+  }
+  delete t.tag; delete t.shade;
+  return t;
+}
+
+function extrudeFace(pi, key, depth, quiet = false) {
+  const p = cur.data.parts[pi];
+  const f = faceOf(p, key);
+  if (!f) return null;
+  const lf = L(f);
+  const before = JSON.stringify(cur.data);
+  const ax = [0, 1, 2].reduce((b, i) => (Math.abs(lf.n[i]) > Math.abs(lf.n[b]) ? i : b), 0);
+  const sign = lf.n[ax] > 0 ? 1 : -1;
+  let part, capKey;
+  if (Math.abs(lf.n[ax]) > 0.999) {
+    const lo = [0, 1, 2].map((k) => Math.min(...lf.pts.map((q) => q[k])));
+    const hi = [0, 1, 2].map((k) => Math.max(...lf.pts.map((q) => q[k])));
+    if (sign > 0) { lo[ax] = hi[ax]; hi[ax] += depth; } else { hi[ax] = lo[ax]; lo[ax] -= depth; }
+    capKey = BOX_SIDE[`${ax},${sign}`];
+    // a face that is not a rectangle of the axes comes out as a prism instead
+    const rect = lf.pts.every((q) => [0, 1, 2].every((k) => k === ax || Math.abs(q[k] - lo[k]) < 1e-6 || Math.abs(q[k] - hi[k]) < 1e-6));
+    if (rect && lf.pts.length === 4) {
+      part = { type: "box", min: lo, max: hi, faces: {} };
+      part.faces[capKey] = capTexture(f, lf, depth, S.corners(lo, hi, capKey));
+      part.faces[OPPOSITE[capKey]] = { mode: "none" };
+    }
+  }
+  if (!part) {
+    capKey = "cap";
+    const base = lf.pts.map((q) => q.slice());
+    part = { type: "prism", base, dir: lf.n.slice(), depth, faces: { base: { mode: "none" } } };
+    part.faces.cap = capTexture(f, lf, depth, base.map((q) => q.map((c, k) => c + lf.n[k] * depth)));
+  }
+  part.name = nextName("extruded");
+  // turned with the part it came out of, about the same point
+  const t = S.turnOf(p);
+  if (t) { part.turn = p.turn; part.pivot = [t[2], t[3]]; }
+  if (!quiet) snapshot();
+  cur.data.parts.splice(pi + 1, 0, part);
+  sel = { part: pi + 1, face: capKey, more: [] };
+  return { pi: pi + 1, key: capKey, before };
+}
+
+function extrudePicked() {
+  const picked = selFaces();
+  if (!picked.length) return toast("Pick a face to extrude");
+  snapshot();
+  // from the last part first, so the indices of the others stay
+  const made = [];
+  for (const [pi, key] of picked.sort((a, b) => b[0] - a[0])) {
+    const m = extrudeFace(pi, key, 4, true);
+    if (m) made.push(m);
+  }
+  if (made.length) sel = { part: made[made.length - 1].pi, face: made[made.length - 1].key, more: [] };
+  changed();
+  toast(`Extruded ${made.length} face${made.length === 1 ? "" : "s"} 4 px: drag the new end to pull it further`);
+}
+
+// dragging the end of a part pulled out of a face: how far it comes out
+function startDepthDrag(e, pi, key, before) {
+  const part = cur.data.parts[pi];
+  const r = S.rotator(part);
+  let wdir;
+  if (part.type === "prism") wdir = r.n(part.dir);
+  else {
+    const lf = S.localFaces(part).find((x) => x.key === key);
+    wdir = r.n(lf.n);
+  }
+  const f = S.shapeFaces(part).find((x) => x.key === key);
+  const c = f.pts.reduce((a, q) => a.map((v, k) => v + q[k] / f.pts.length), [0, 0, 0]);
+  const a = screenOf(new THREE.Vector3(...c)), b = screenOf(new THREE.Vector3(...c.map((v, k) => v + wdir[k] * 10)));
+  const dir = [b[0] - a[0], b[1] - a[1]];
+  const lf = S.localFaces(part).find((x) => x.key === key);
+  const ax = [0, 1, 2].reduce((m, i) => (Math.abs(lf.n[i]) > Math.abs(lf.n[m]) ? i : m), 0);
+  selectFace(pi, key);
+  Object.assign(drag, {
+    on: true, moved: true, x: e.clientX, y: e.clientY, dir, len2: dir[0] * dir[0] + dir[1] * dir[1],
+    ax, sign: lf.n[ax] >= 0 ? 1 : -1, move: false, depth: part.type === "prism",
+    before, orig: clone(part), d: 0,
+  });
+  changed({ quiet: true });
+  window.addEventListener("pointermove", onDragMove);
+  window.addEventListener("pointerup", onDragEnd, { once: true });
+}
+
 // the texture clipboard: a face's texture, for any number of other faces
 let clipboard = null;
 function copyTex() {
@@ -961,7 +1081,9 @@ function deletePart() {
 // a part moved along a world axis: its own box (or a mesh's offset) and the
 // point it turns about together, so a turned part moves straight
 function shiftPart(p, o, ax, d) {
-  if (p.type === "mesh") {
+  if (p.type === "prism") {
+    p.base = o.base.map((q) => { const r = q.slice(); r[ax] += d; return r; });
+  } else if (p.type === "mesh") {
     p.offset = (o.offset || [0, 0, 0]).slice();
     p.offset[ax] += d;
   } else {
@@ -1010,6 +1132,7 @@ function meshToBox() {
 
 // ── panel ──────────────────────────────────────────────────────────────
 const FACE_LABEL = {
+  cap: "End", base: "Base",
   top: "Top", bottom: "Bottom", front: "Front (south)", back: "Back (north)", east: "East", west: "West",
   tall: "Tall side", slope: "Slope", side_a: "Side A", side_b: "Side B",
   slope_a: "Slope A", slope_b: "Slope B", end_a: "End A", end_b: "End B",
@@ -1041,7 +1164,7 @@ function renderPanel() {
   if (p.type !== "mesh" || fs.length <= 30) {
     fs.forEach((f) => {
       const b = document.createElement("button");
-      b.textContent = FACE_LABEL[f.key] || `#${+f.key + 1}`;
+      b.textContent = faceLabel(f.key);
       if (f.key === splitKey(sel.face || "")[0]) b.className = "on";
       if (f.tex.mode === "none") b.style.opacity = 0.5;
       b.onclick = () => selectFace(sel.part, f.key);
@@ -1088,9 +1211,12 @@ function renderPartFields() {
   if (!p) return;
   if (document.activeElement !== $("p-name")) $("p-name").value = p.name || "";
   const mesh = p.type === "mesh";
+  const prism = p.type === "prism";
   $("p-turn").textContent = `${p.turn || 0}°`;
-  $("p-shape").hidden = mesh;
+  $("p-shape").hidden = mesh || prism;
   $("p-mesh").hidden = !mesh;
+  $("p-prism").hidden = !prism;
+  if (prism) { if (document.activeElement !== $("p-depth")) $("p-depth").value = p.depth; return; }
   const set = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
   if (mesh) {
     const o = p.offset || [0, 0, 0];
@@ -1133,6 +1259,9 @@ for (const [id, ax] of [["p-ox", 0], ["p-oy", 1], ["p-oz", 2]]) {
   });
 }
 $("p-tobox").onclick = meshToBox;
+bindField("p-depth", (p, v) => { p.depth = Math.max(1, v); });
+$("f-extrude").onclick = extrudePicked;
+$("btn-extrude").onclick = extrudePicked;
 $("p-turn-l").onclick = () => turnPart(-45);
 $("p-turn-r").onclick = () => turnPart(45);
 

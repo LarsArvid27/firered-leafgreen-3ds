@@ -120,6 +120,26 @@ export function localFaces(part) {
       return { key: String(k), pts: f.verts.map((p) => [p[0] + dx, p[1] + dy, p[2] + dz]), n, tex: f.tex || PROJ };
     });
   }
+  if (t === "prism") {
+    // a face pulled out: its outline (base) moved depth along dir (cap), a
+    // side for each edge between them (voxel_edit)
+    const base = part.base.map((q) => q.map(Number));
+    const dv = part.dir.map(Number), dep = Number(part.depth);
+    const cap = base.map((q) => [q[0] + dv[0] * dep, q[1] + dv[1] * dep, q[2] + dv[2] * dep]);
+    const ccw = dot(polyNormal(base), dv) > 0;
+    const out = [
+      { key: "base", pts: base, n: [-dv[0], -dv[1], -dv[2]], tex: faces.base || { mode: "none" } },
+      { key: "cap", pts: cap, n: dv, tex: faces.cap || PROJ },
+    ];
+    for (let k = 0; k < base.length; k++) {
+      const a = base[k], b = base[(k + 1) % base.length];
+      let sn = norm(cross(sub(b, a), dv));
+      if (!ccw) sn = [-sn[0], -sn[1], -sn[2]];
+      const key = `side_${k}`;
+      out.push({ key, pts: [a, b, cap[(k + 1) % base.length], cap[k]], n: sn, tex: faces[key] || PROJ });
+    }
+    return out;
+  }
   const lo = part.min, hi = part.max;
   const [x0, y0, z0] = lo, [x1, y1, z1] = hi;
   if (t === "box") {
@@ -423,7 +443,7 @@ export function bounds(part) {
 
 // a part's own box, before it is turned
 export function localBounds(part) {
-  if (part.type !== "mesh") return [part.min.slice(), part.max.slice()];
+  if (part.min && part.type !== "mesh" && part.type !== "prism") return [part.min.slice(), part.max.slice()];
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (const f of localFaces(part)) for (const p of f.pts) {
     for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
