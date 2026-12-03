@@ -114,3 +114,4 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .cellgrid button.on { outline: 2px solid var(--accent); outline-offset: 1px; }
 .xyz-h.cuts input { min-width: 0; width: 100%; }
 #vp-help-knife { color: #ffd0c0; font-size: 12px; }
+.cellgrid button.fused { background: #e3c7b8; }

@@ -225,7 +225,9 @@ function rebuildHighlight() {
   for (const [pi, key] of selFaces()) {
     const f = faceOf(cur.data.parts[pi], key);
     if (!f) continue;
-    for (const t of S.triangulate(f.pts, f.n)) for (const i of t) pos.push(f.pts[i][0] + f.n[0] * lift, f.pts[i][1] + f.n[1] * lift, f.pts[i][2] + f.n[2] * lift);
+    for (const poly of f.hiPolys || [f.pts]) {
+      for (const t of S.triangulate(poly, f.n)) for (const i of t) pos.push(poly[i][0] + f.n[0] * lift, poly[i][1] + f.n[1] * lift, poly[i][2] + f.n[2] * lift);
+    }
   }
   if (!pos.length) return;
   const g = new THREE.BufferGeometry();
@@ -273,16 +275,22 @@ function onPointerDown(e) {
   selectFace(h.pi, h.key);
   const part = cur.data.parts[h.pi];
   const f = faceOf(part, h.key);
-  const ax = [0, 1, 2].reduce((b, i) => (Math.abs(f.n[i]) > Math.abs(f.n[b]) ? i : b), 0);
-  const sign = f.n[ax] >= 0 ? 1 : -1;
-  const axisV = new THREE.Vector3(); axisV.setComponent(ax, sign * 10);
-  const a = screenOf(h.point), b = screenOf(h.point.clone().add(axisV));
+  const dom = (n) => [0, 1, 2].reduce((b, i) => (Math.abs(n[i]) > Math.abs(n[b]) ? i : b), 0);
+  const move = e.altKey || part.type === "mesh";
+  // pushing a face: along the part's own axis (it may be turned); moving the
+  // part: along the world's axis the face looks along
+  const lf = S.localFaces(part).find((x) => x.key === splitKey(h.key)[0]) || f;
+  const ax = move ? dom(f.n) : dom(lf.n);
+  const sign = (move ? f.n : lf.n)[ax] >= 0 ? 1 : -1;
+  const v = [0, 0, 0]; v[ax] = sign * 10;
+  const t = move ? null : S.turnOf(part);
+  const wv = t ? [v[0] * t[0] - v[2] * t[1], v[1], v[0] * t[1] + v[2] * t[0]] : v;
+  const a = screenOf(h.point), b = screenOf(h.point.clone().add(new THREE.Vector3(...wv)));
   const dir = [b[0] - a[0], b[1] - a[1]];
   const len2 = dir[0] * dir[0] + dir[1] * dir[1];
   Object.assign(drag, {
     on: true, moved: false, x: e.clientX, y: e.clientY, dir, len2, ax, sign,
-    move: e.altKey || part.type === "mesh", before: JSON.stringify(cur.data),
-    orig: clone(part), d: 0,
+    move, before: JSON.stringify(cur.data), orig: clone(part), d: 0,
   });
   window.addEventListener("pointermove", onDragMove);
   window.addEventListener("pointerup", onDragEnd, { once: true });
@@ -308,19 +316,24 @@ function knifeFrame(part, key) {
   const [b] = splitKey(key);
   const f = S.shapeFaces(part).find((x) => x.key === b);
   if (!f) return null;
-  const [right, up] = S.frame(f.n);
-  const p2 = f.pts.map((p) => [S.dot(p, right), S.dot(p, up)]);
+  // the cut is measured on the face as its texture lies, before any turn
+  const r = S.rotator(part);
+  const lf = L(f);
+  const [right, up] = S.frame(lf.n);
+  const p2 = lf.pts.map((p) => [S.dot(p, right), S.dot(p, up)]);
   const s0 = Math.min(...p2.map((p) => p[0])), s1 = Math.max(...p2.map((p) => p[0]));
   const t0 = Math.min(...p2.map((p) => p[1])), t1 = Math.max(...p2.map((p) => p[1]));
-  const d = S.dot(f.pts[0], f.n);
-  const at = (sp, tp) => new THREE.Vector3(...[0, 1, 2].map((k) => sp * right[k] + tp * up[k] + d * f.n[k] + f.n[k] * 0.3));
-  return { f, b, right, up, s0, s1, t0, t1, d, at,
-    plane: new THREE.Plane(new THREE.Vector3(...f.n), -d) };
+  const d = S.dot(lf.pts[0], lf.n);
+  const at = (sp, tp) => new THREE.Vector3(...r.fwd([0, 1, 2].map((k) => sp * right[k] + tp * up[k] + d * lf.n[k])))
+    .add(new THREE.Vector3(...f.n).multiplyScalar(0.3));
+  return { f, b, right, up, s0, s1, t0, t1, d, at, inv: r.inv, rn: r.n,
+    plane: new THREE.Plane(new THREE.Vector3(...f.n), -S.dot(f.pts[0], f.n)) };
 }
 function knifeCut(fr, a, b) {
   // the cut the line from a to b (points on the face's plane) makes
-  const sa = a.dot(new THREE.Vector3(...fr.right)), ta = a.dot(new THREE.Vector3(...fr.up));
-  const sb = b.dot(new THREE.Vector3(...fr.right)), tb = b.dot(new THREE.Vector3(...fr.up));
+  const la = fr.inv([a.x, a.y, a.z]), lb = fr.inv([b.x, b.y, b.z]);
+  const sa = S.dot(la, fr.right), ta = S.dot(la, fr.up);
+  const sb = S.dot(lb, fr.right), tb = S.dot(lb, fr.up);
   if (Math.abs(sb - sa) >= Math.abs(tb - ta)) {
     // drawn across: a line from left to right, so many pixels from the top
     const v = Math.round(fr.t1 - (ta + tb) / 2);
@@ -345,7 +358,7 @@ function startKnife(e, h) {
     const cut = knifeCut(fr, knife.drag.a, p);
     clearKnifeLine();
     // a red strip a pixel wide where the cut goes (a GL line is too thin)
-    const w = new THREE.Vector3(...(cut.axis ? fr.up : fr.right)).multiplyScalar(0.5);
+    const w = new THREE.Vector3(...fr.rn(cut.axis ? fr.up : fr.right)).multiplyScalar(0.5);
     const [e0, e1] = cut.ends;
     const q = [e0.clone().sub(w), e1.clone().sub(w), e1.clone().add(w), e0.clone().add(w)];
     const g = new THREE.BufferGeometry().setFromPoints([q[0], q[1], q[2], q[0], q[2], q[3]]);
@@ -383,12 +396,8 @@ function onDragMove(e) {
   drag.moved = true;
   const part = cur.data.parts[sel.part];
   const o = drag.orig, ax = drag.ax, s = drag.sign;
-  if (part.type === "mesh") {
-    part.offset = (o.offset || [0, 0, 0]).slice();
-    part.offset[ax] += d * s;
-  } else if (drag.move) {
-    part.min = o.min.slice(); part.max = o.max.slice();
-    part.min[ax] += d * s; part.max[ax] += d * s;
+  if (part.type === "mesh" || drag.move) {
+    shiftPart(part, o, ax, d * s);
   } else {
     part.min = o.min.slice(); part.max = o.max.slice();
     if (s > 0) part.max[ax] = Math.max(o.min[ax] + 1, o.max[ax] + d);
@@ -452,6 +461,10 @@ function redo() {
 }
 
 function selectFace(pi, key, add = false) {
+  if (key != null && cur) {
+    const f = faceOf(cur.data.parts[pi], key);
+    if (f) key = f.key;      // a fused piece stands for its group
+  }
   if (add && sel.face != null) {
     // Shift+click: one more face, or one less
     const more = (sel.more || []).filter(([a, b]) => !(a === pi && b === key));
@@ -480,6 +493,9 @@ function writeBase(p, b, t) {
   if (p.type === "mesh") p.faces[+b].tex = t;
   else { p.faces = p.faces || {}; p.faces[b] = t; }
 }
+// a face as its texture sees it: before its part is turned (shapes.js lpts, ln)
+const L = (f) => ({ ...f, pts: f.lpts || f.pts, n: f.ln || f.n });
+
 function faceOf(p, key) {
   if (!p || key == null) return null;
   const [b, c] = splitKey(key);
@@ -487,9 +503,46 @@ function faceOf(p, key) {
   if (!f) return null;
   if (!c) return f;
   if (f.tex.mode !== "split") return null;
-  const cell = S.splitCells(f.pts, f.n, f.tex).cells.find((x) => x.cell === c);
+  const r = S.rotator(p);
+  const lf = L(f);
+  const info = S.splitCells(lf.pts, lf.n, f.tex);
+  const grp = (f.tex.groups || []).find((g) => g.includes(c));
+  if (grp) {
+    // pieces fused into one: picked, textured and lit up together
+    const head = grp[0];
+    const cells = info.cells.filter((x) => grp.includes(x.cell));
+    if (!cells.length) return null;
+    const box = groupBox(lf, info, grp);
+    return { key: `${b}|${head}`, base: b, cell: head, group: grp, pts: box.map(r.fwd), lpts: box,
+      n: f.n, ln: lf.n, tex: (f.tex.group_tex || {})[head] || (f.tex.cells || {})[head] || { mode: "proj" },
+      parent: f, hiPolys: cells.map((x) => x.pts.map(r.fwd)) };
+  }
+  const cell = info.cells.find((x) => x.cell === c);
   if (!cell) return null;
-  return { key, base: b, cell: c, pts: cell.pts, n: f.n, tex: (f.tex.cells || {})[c] || { mode: "proj" }, parent: f };
+  return { key, base: b, cell: c, pts: cell.pts.map(r.fwd), lpts: cell.pts, n: f.n, ln: lf.n,
+    tex: (f.tex.cells || {})[c] || { mode: "proj" }, parent: f };
+}
+// the box round some pieces of a split face, its corners in the face's plane
+function groupBox(f, info, cells) {
+  const ij = cells.map((c) => c.split(",").map(Number));
+  const i0 = Math.min(...ij.map((v) => v[0])), i1 = Math.max(...ij.map((v) => v[0]));
+  const j0 = Math.min(...ij.map((v) => v[1])), j1 = Math.max(...ij.map((v) => v[1]));
+  const [right, up] = S.frame(f.n);
+  const p2 = f.pts.map((p) => [S.dot(p, right), S.dot(p, up)]);
+  const s0 = Math.min(...p2.map((p) => p[0])), t1 = Math.max(...p2.map((p) => p[1]));
+  const d = S.dot(f.pts[0], f.n);
+  const at = (sp, tp) => [0, 1, 2].map((k) => sp * right[k] + tp * up[k] + d * f.n[k]);
+  const sa = s0 + info.xs[i0], sb = s0 + info.xs[i1 + 1], ta = t1 - info.ys[j0], tb = t1 - info.ys[j1 + 1];
+  return [at(sa, ta), at(sb, ta), at(sb, tb), at(sa, tb)];
+}
+// the pieces of a fused group drawn from the group's texture, each its part of it
+function spreadGroup(f, whole, grp) {
+  f = L(f);
+  const info = S.splitCells(f.pts, f.n, whole);
+  const box = groupBox(f, info, grp);
+  const t = whole.group_tex[grp[0]];
+  whole.cells = whole.cells || {};
+  for (const c of info.cells) if (grp.includes(c.cell)) whole.cells[c.cell] = S.pieceTex(t, box, f.n, c.pts);
 }
 function faceLabel(key) {
   const [b, c] = splitKey(key);
@@ -526,7 +579,12 @@ function setTex(newTex, all = false) {
       delete t.tag; delete t.shade;
       if (t.mode === "split") return;      // no split inside a split
       whole.cells = whole.cells || {};
-      whole.cells[c] = t;
+      const grp = (whole.groups || []).find((g) => g.includes(c));
+      if (grp) {
+        whole.group_tex = whole.group_tex || {};
+        whole.group_tex[grp[0]] = t;
+        spreadGroup(S.shapeFaces(p).find((x) => x.key === b), whole, grp);
+      } else whole.cells[c] = t;
       writeBase(p, b, whole);
       return;
     }
@@ -534,7 +592,8 @@ function setTex(newTex, all = false) {
       // a split face picked whole: every piece of it gets the texture
       const t = clone(newTex);
       delete t.tag; delete t.shade;
-      for (const cell of S.splitCells(S.shapeFaces(p).find((x) => x.key === b).pts, S.shapeFaces(p).find((x) => x.key === b).n, whole).cells) {
+      const lf = L(S.shapeFaces(p).find((x) => x.key === b));
+      for (const cell of S.splitCells(lf.pts, lf.n, whole).cells) {
         whole.cells = whole.cells || {};
         whole.cells[cell.cell] = clone(t);
       }
@@ -571,6 +630,7 @@ function splitTarget() {
 // the pieces of a split face after its cuts change: each new piece takes the
 // texture of the old piece under its middle
 function recut(face, old, cuts) {
+  face = L(face);
   const oldSplit = old.mode === "split" ? old : { mode: "split", cuts: [[], []], cells: { "0,0": old } };
   const before = S.splitCells(face.pts, face.n, oldSplit);
   const t = { mode: "split", cuts, cells: {} };
@@ -623,7 +683,8 @@ function setCuts(cs, ct) {
 function cutHalf(axis) {
   const st = splitTarget();
   if (!st) return;
-  const [, , face, whole] = st;
+  const [, , face0, whole] = st;
+  const face = L(face0);
   const info = S.splitCells(face.pts, face.n, whole.mode === "split" ? whole : { cuts: [[], []] });
   const cuts = whole.mode === "split" ? clone(whole.cuts || [[], []]) : [[], []];
   const f = selFace();
@@ -640,7 +701,8 @@ function renderSplit(f) {
   const st = f ? splitTarget() : null;
   $("split-tools").hidden = !st;
   if (!st) return;
-  const [, b, face, whole] = st;
+  const [, b, face0, whole] = st;
+  const face = L(face0);
   const split = whole.mode === "split";
   const cuts = split ? whole.cuts || [[], []] : [[], []];
   const set = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
@@ -665,13 +727,156 @@ function renderSplit(f) {
       if (t.mode === "colour") btn.style.background = t.rgb;
       btn.title = `piece ${i + 1}–${j + 1}`;
       btn.disabled = !byCell[key];
-      if (f.cell === key) btn.classList.add("on");
+      const g = (whole.groups || []).find((x) => x.includes(key));
+      if (f.cell === key || (f.group && f.group.includes(key))) btn.classList.add("on");
+      if (g) { btn.classList.add("fused"); btn.title += " (fused)"; }
       btn.onclick = (e) => selectFace(sel.part, `${b}|${key}`, e.shiftKey);
       grid.appendChild(btn);
     }
   }
   cells.appendChild(grid);
 }
+
+// ── fusing faces that touch into one ───────────────────────────────────
+// Pieces of one split face fuse into a group: one texture over the box round
+// them, each piece its part of it (the generator draws the pieces). Faces of
+// one generated part fuse into one face. The face picked first keeps its look
+// and spreads it over the rest.
+function fuse() {
+  const picked = selFaces();
+  if (picked.length < 2) return toast("Pick two or more faces that touch (Shift)");
+  const pi = picked[0][0];
+  if (picked.some(([q]) => q !== pi)) return toast("Faces of different parts cannot be fused");
+  const p = cur.data.parts[pi];
+  const bases = new Set(picked.map(([, k]) => splitKey(k)[0]));
+  if (bases.size === 1 && picked.every(([, k]) => splitKey(k)[1])) return fuseCells(p, [...bases][0], picked);
+  if (p.type === "mesh" && picked.every(([, k]) => !splitKey(k)[1])) return fuseMeshFaces(p, picked);
+  toast("Only pieces of one cut face, or faces of one generated part, can be fused");
+}
+
+function fuseCells(p, b, picked) {
+  const f = S.shapeFaces(p).find((x) => x.key === b);
+  const whole = clone(baseTex(p, b));
+  // every piece picked, with the groups they are in
+  const cells = new Set();
+  for (const [, k] of picked) {
+    const c = splitKey(k)[1];
+    const g = (whole.groups || []).find((x) => x.includes(c));
+    (g || [c]).forEach((x) => cells.add(x));
+  }
+  // touching: one piece to the next across a side, all of them
+  const list = [...cells];
+  const seen = new Set([list[0]]), todo = [list[0]];
+  while (todo.length) {
+    const [i, j] = todo.pop().split(",").map(Number);
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const k = `${i + di},${j + dj}`;
+      if (cells.has(k) && !seen.has(k)) { seen.add(k); todo.push(k); }
+    }
+  }
+  if (seen.size !== cells.size) return toast("Those pieces do not touch: fuse pieces side by side");
+  snapshot();
+  const first = faceOf(p, picked[0][1]);
+  const grp = list.sort((a, c) => { const [ai, aj] = a.split(",").map(Number), [ci, cj] = c.split(",").map(Number); return aj - cj || ai - ci; });
+  whole.groups = (whole.groups || []).filter((g) => !g.some((x) => cells.has(x)));
+  whole.groups.push(grp);
+  whole.group_tex = whole.group_tex || {};
+  for (const k of Object.keys(whole.group_tex)) if (!whole.groups.some((g) => g[0] === k)) delete whole.group_tex[k];
+  const lf = L(f);
+  const info = S.splitCells(lf.pts, lf.n, whole);
+  const t = clone(first.tex);
+  delete t.tag; delete t.shade;
+  whole.group_tex[grp[0]] = S.pieceTex(t, L(first).pts, lf.n, groupBox(lf, info, grp));
+  spreadGroup(f, whole, grp);
+  writeBase(p, b, whole);
+  sel = { part: sel.part, face: `${b}|${grp[0]}`, more: [] };
+  changed();
+  toast(`Fused ${cells.size} pieces into one`);
+}
+
+function unfuse() {
+  const p = selPart(), f = selFace();
+  if (!f || !f.group) return;
+  snapshot();
+  const whole = baseTex(p, f.base);
+  whole.groups = (whole.groups || []).filter((g) => g !== f.group && g[0] !== f.group[0]);
+  if (whole.group_tex) delete whole.group_tex[f.group[0]];
+  if (!whole.groups.length) { delete whole.groups; delete whole.group_tex; }
+  writeBase(p, f.base, whole);
+  sel = { part: sel.part, face: `${f.base}|${f.group[0]}`, more: [] };
+  changed();
+}
+
+function fuseMeshFaces(p, picked) {
+  const idx = picked.map(([, k]) => +k);
+  const faces = idx.map((i) => p.faces[i]);
+  const n0 = S.polyNormal(faces[0].verts);
+  const d0 = S.dot(faces[0].verts[0], n0);
+  if (faces.some((f) => Math.abs(Math.abs(S.dot(S.polyNormal(f.verts), n0)) - 1) > 1e-6
+      || f.verts.some((v) => Math.abs(S.dot(v, n0) - d0) > 1e-3))) {
+    return toast("Those faces are not flat with each other: only faces in one plane fuse");
+  }
+  // their outline: the edges only one triangle has
+  const key = (v) => v.map((c) => Math.round(c * 1000) / 1000).join(",");
+  const at = {}, count = {};
+  for (const f of faces) {
+    for (const t of S.triangulate(f.verts, n0)) {
+      for (let e = 0; e < 3; e++) {
+        const a = f.verts[t[e]], b = f.verts[t[(e + 1) % 3]];
+        at[key(a)] = a; at[key(b)] = b;
+        const k = [key(a), key(b)].sort().join("|");
+        count[k] = (count[k] || 0) + 1;
+      }
+    }
+  }
+  const nxt = {};
+  for (const [k, c] of Object.entries(count)) {
+    if (c !== 1) continue;
+    const [a, b] = k.split("|");
+    (nxt[a] = nxt[a] || []).push(b);
+    (nxt[b] = nxt[b] || []).push(a);
+  }
+  const ends = Object.keys(nxt);
+  if (!ends.length || ends.some((v) => nxt[v].length !== 2)) return toast("Those faces do not make one outline: fuse faces that share a side");
+  const loop = [ends[0]];
+  let prev = null, curK = ends[0];
+  for (;;) {
+    const [a, b] = nxt[curK];
+    const n = a === prev ? b : a;
+    if (n === ends[0]) break;
+    loop.push(n); prev = curK; curK = n;
+    if (loop.length > ends.length) break;
+  }
+  if (loop.length !== ends.length) return toast("Those faces do not make one outline: fuse faces that share a side");
+  snapshot();
+  const verts = loop.map((k) => at[k]);
+  const tex = S.pieceTex(faces[0].tex || { mode: "proj" }, faces[0].verts, n0, verts);
+  if ((faces[0].tex || {}).tag) tex.tag = faces[0].tex.tag;
+  const keep = Math.min(...idx);
+  p.faces[keep] = { verts, tex };
+  p.faces = p.faces.filter((_, i) => i === keep || !idx.includes(i));
+  sel = { part: sel.part, face: String(p.faces.indexOf(p.faces.find((x) => x.verts === verts))), more: [] };
+  changed();
+  toast(`Fused ${idx.length} faces into one`);
+}
+
+// Shift and the pointer passed over faces: each one it passes is picked too
+let hoverPending = false;
+renderer.domElement.addEventListener("pointermove", (e) => {
+  if (!e.shiftKey || e.buttons || !cur || knife.on || drag.on || hoverPending) return;
+  hoverPending = true;
+  requestAnimationFrame(() => {
+    hoverPending = false;
+    const h = pick(e);
+    if (!h) return;
+    const k = (faceOf(cur.data.parts[h.pi], h.key) || { key: h.key }).key;
+    if (sel.face == null) { selectFace(h.pi, k); return; }
+    if ((h.pi === sel.part && k === sel.face) || (sel.more || []).some(([a, b]) => a === h.pi && b === k)) return;
+    sel.more = [...(sel.more || []), [h.pi, k]];
+    rebuildHighlight();
+    renderPanel();
+  });
+});
 
 // the texture clipboard: a face's texture, for any number of other faces
 let clipboard = null;
@@ -753,21 +958,52 @@ function deletePart() {
   changed();
 }
 
+// a part moved along a world axis: its own box (or a mesh's offset) and the
+// point it turns about together, so a turned part moves straight
+function shiftPart(p, o, ax, d) {
+  if (p.type === "mesh") {
+    p.offset = (o.offset || [0, 0, 0]).slice();
+    p.offset[ax] += d;
+  } else {
+    p.min = o.min.slice(); p.max = o.max.slice();
+    p.min[ax] += d; p.max[ax] += d;
+  }
+  if (o.pivot && ax !== 1) {
+    p.pivot = o.pivot.slice();
+    p.pivot[ax === 0 ? 0 : 1] += d;
+  }
+}
+
 function nudge(ax, d) {
   const p = selPart();
   if (!p) return;
   snapshot();
-  if (p.type === "mesh") { p.offset = p.offset || [0, 0, 0]; p.offset[ax] += d; }
-  else { p.min[ax] += d; p.max[ax] += d; }
+  shiftPart(p, clone(p), ax, d);
   changed({ quiet: true });
+}
+
+// a quarter of a quarter turn at a time, about the part's middle as it is now
+function turnPart(deg) {
+  const p = selPart();
+  if (!p) return;
+  snapshot();
+  if (!p.pivot) {
+    const [lo, hi] = S.localBounds(p);
+    p.pivot = [(lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2];
+  }
+  const t = ((((p.turn || 0) + deg) % 360) + 360) % 360;
+  if (t) p.turn = t; else delete p.turn;
+  changed();
 }
 
 function meshToBox() {
   const p = selPart();
   if (!p || p.type !== "mesh") return;
   snapshot();
-  const [lo, hi] = S.bounds(p);
-  cur.data.parts[sel.part] = { type: "box", name: p.name, min: lo.map(Math.round), max: hi.map(Math.round), faces: {} };
+  const [lo, hi] = S.localBounds(p);
+  const box = { type: "box", name: p.name, min: lo.map(Math.round), max: hi.map(Math.round), faces: {} };
+  if (p.turn) { box.turn = p.turn; box.pivot = p.pivot; }
+  cur.data.parts[sel.part] = box;
   sel.face = null;
   changed();
 }
@@ -819,6 +1055,8 @@ function renderPanel() {
   $("f-name").textContent = f ? faceLabel(f.key) + (nsel > 1 ? ` and ${nsel - 1} more` : "") : "— click one";
   renderSplit(f);
   $("f-paste").disabled = !clipboard || !f;
+  $("f-fuse").disabled = nsel < 2;
+  $("f-unfuse").hidden = !(f && f.group);
   $("f-copy").disabled = !f;
   $("f-same").disabled = !f;
   $("f-repeat").checked = !!(f && f.tex.repeat);
@@ -850,6 +1088,7 @@ function renderPartFields() {
   if (!p) return;
   if (document.activeElement !== $("p-name")) $("p-name").value = p.name || "";
   const mesh = p.type === "mesh";
+  $("p-turn").textContent = `${p.turn || 0}°`;
   $("p-shape").hidden = mesh;
   $("p-mesh").hidden = !mesh;
   const set = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
@@ -878,18 +1117,24 @@ function bindField(id, fn) {
   });
 }
 bindField("p-name", (p, v) => { p.name = v.trim() || p.name; renderPanel(); });
-bindField("p-x0", (p, v) => { const w = p.max[0] - p.min[0]; p.min[0] = v; p.max[0] = v + w; });
+bindField("p-x0", (p, v) => { const w = p.max[0] - p.min[0]; if (p.pivot) p.pivot[0] += v - p.min[0]; p.min[0] = v; p.max[0] = v + w; });
 bindField("p-y0", (p, v) => { const w = p.max[1] - p.min[1]; p.min[1] = v; p.max[1] = v + w; });
-bindField("p-z0", (p, v) => { const w = p.max[2] - p.min[2]; p.min[2] = v; p.max[2] = v + w; });
+bindField("p-z0", (p, v) => { const w = p.max[2] - p.min[2]; if (p.pivot) p.pivot[1] += v - p.min[2]; p.min[2] = v; p.max[2] = v + w; });
 bindField("p-w", (p, v) => { p.max[0] = p.min[0] + Math.max(1, v); });
 bindField("p-h", (p, v) => { p.max[1] = p.min[1] + Math.max(1, v); });
 bindField("p-d", (p, v) => { p.max[2] = p.min[2] + Math.max(1, v); });
 bindField("p-rise", (p, v) => { p.rise = v; });
 bindField("p-ridge", (p, v) => { p.ridge = v; });
 for (const [id, ax] of [["p-ox", 0], ["p-oy", 1], ["p-oz", 2]]) {
-  bindField(id, (p, v) => { p.offset = p.offset || [0, 0, 0]; p.offset[ax] = v; });
+  bindField(id, (p, v) => {
+    p.offset = p.offset || [0, 0, 0];
+    if (p.pivot && ax !== 1) p.pivot[ax ? 1 : 0] += v - p.offset[ax];
+    p.offset[ax] = v;
+  });
 }
 $("p-tobox").onclick = meshToBox;
+$("p-turn-l").onclick = () => turnPart(-45);
+$("p-turn-r").onclick = () => turnPart(45);
 
 document.querySelectorAll("#modes button").forEach((b) => {
   b.onclick = () => {
@@ -925,6 +1170,8 @@ $("f-repeat").onchange = () => {
   setTex(t);
 };
 $("f-copy").onclick = copyTex;
+$("f-fuse").onclick = fuse;
+$("f-unfuse").onclick = unfuse;
 $("sp-v").onclick = () => cutHalf(0);
 $("sp-h").onclick = () => cutHalf(1);
 $("sp-none").onclick = () => setCuts([], []);
@@ -943,10 +1190,12 @@ $("f-shade").addEventListener("change", () => {
 });
 
 function faceUVsOf(f) {
-  try { return S.faceUVs(f.pts, f.n, f.tex.mode === "colour" ? { mode: "proj" } : f.tex, {}); } catch (e) { return null; }
+  const l = L(f);
+  try { return S.faceUVs(l.pts, l.n, f.tex.mode === "colour" ? { mode: "proj" } : f.tex, {}); } catch (e) { return null; }
 }
 function defaultRect(f) {
-  const uv = S.faceUVs(f.pts, f.n, { mode: "proj" }, {});
+  const l = L(f);
+  const uv = S.faceUVs(l.pts, l.n, { mode: "proj" }, {});
   const W = cur.img.width, H = cur.img.height;
   const us = uv.map((t) => t[0]), vs = uv.map((t) => t[1]);
   const c = (v, m) => Math.max(0, Math.min(m, Math.round(v)));
@@ -956,7 +1205,8 @@ function defaultRect(f) {
   return r;
 }
 function guessColour(f) {
-  const uv = S.faceUVs(f.pts, f.n, f.tex.mode === "rect" || f.tex.mode === "uv" ? f.tex : { mode: "proj" }, {});
+  const l = L(f);
+  const uv = S.faceUVs(l.pts, l.n, f.tex.mode === "rect" || f.tex.mode === "uv" ? f.tex : { mode: "proj" }, {});
   const u = uv.reduce((s, t) => s + t[0], 0) / uv.length, v = uv.reduce((s, t) => s + t[1], 0) / uv.length;
   const g = cur.canvas.getContext("2d");
   const x = Math.max(0, Math.min(cur.img.width - 1, Math.floor(u))), y = Math.max(0, Math.min(cur.img.height - 1, Math.floor(v)));

@@ -56,7 +56,7 @@
         <button id="view-free" title="Look from a corner">3D</button>
       </div>
       <div id="vp-help">
-        <b>Click</b> a face to pick it (<b>Shift</b>: several) · <b>drag a face</b> to push or pull it ·
+        <b>Click</b> a face to pick it (<b>Shift</b> + pass over: several) · <b>drag a face</b> to push or pull it ·
         <b>Alt+drag</b> moves the part · <b>right-drag</b> turns the view ·
         <b>wheel</b> zooms · <b>arrows / PgUp / PgDn</b> nudge a pixel (Shift: 4)
       </div>
@@ -99,6 +99,9 @@
     <section id="part-props" hidden>
       <h2>Part</h2>
       <label class="row">Name <input id="p-name" type="text"></label>
+      <div class="row">Turn <b id="p-turn">0°</b>
+        <button id="p-turn-l" title="Turn it 45° to the left (seen from above)">⟲ 45°</button>
+        <button id="p-turn-r" title="Turn it 45° to the right (seen from above)">⟳ 45°</button></div>
       <div id="p-shape">
         <div class="xyz-h"><span></span><span>x (east)</span><span>y (up)</span><span>z (south)</span></div>
         <div class="xyz"><span>From</span><input id="p-x0" type="number" step="1"><input id="p-y0" type="number" step="1"><input id="p-z0" type="number" step="1"></div>
@@ -133,9 +136,13 @@
         <button id="f-same" title="Pick every face of the model that looks the same way as this one">Pick the whole side</button>
       </div>
       <div class="row small">
+        <button id="f-fuse" title="Fuse the faces picked into one: pieces of one cut face, or faces of one generated part, side by side">Fuse</button>
+        <button id="f-unfuse" title="Make the fused pieces separate pieces again">Unfuse</button>
+      </div>
+      <div class="row small">
         <button id="f-all" title="Give every face of this part this texture">Use on all faces of the part</button>
       </div>
-      <div class="muted small">Shift+click faces to pick several; Esc picks just one again.</div>
+      <div class="muted small">Hold Shift and pass the pointer over faces (or Shift+click) to pick several; Esc picks just one again.</div>
       <div id="split-tools">
         <div class="row small"><b>Pieces</b>
           <button id="sp-v" title="Cut the piece picked (or the face) in two, left and right">Cut │</button>

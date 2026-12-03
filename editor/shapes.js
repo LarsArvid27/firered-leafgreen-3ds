@@ -61,8 +61,52 @@ function outward(fs, textures, lo, hi) {
   });
 }
 
-// A part's faces: [{key, pts, n (outward), tex}]
+// A part turned about the vertical: turn (degrees, clockwise seen from above)
+// about pivot [x, z] (its middle if none) - voxel_edit.turn_of
+const TURN = { 0: [1, 0], 90: [0, 1], 180: [-1, 0], 270: [0, -1] };
+export function turnOf(part) {
+  const deg = (((part.turn || 0) % 360) + 360) % 360;
+  if (!deg) return null;
+  let cs;
+  if (TURN[deg]) cs = TURN[deg];
+  else {
+    const r = Math.sqrt(0.5);
+    cs = { 45: [r, r], 135: [-r, r], 225: [-r, -r], 315: [r, -r] }[deg]
+      || [Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180)];
+  }
+  let px, pz;
+  if (part.pivot) [px, pz] = part.pivot;
+  else {
+    const pts = localFaces(part).flatMap((f) => f.pts);
+    px = (Math.min(...pts.map((p) => p[0])) + Math.max(...pts.map((p) => p[0]))) / 2;
+    pz = (Math.min(...pts.map((p) => p[2])) + Math.max(...pts.map((p) => p[2]))) / 2;
+  }
+  return [cs[0], cs[1], px, pz];
+}
+
+// A part's faces: [{key, pts, n (outward), tex}], turned
+// (lpts, ln: the face before the part is turned - what its texture is laid on)
 export function shapeFaces(part) {
+  const faces = localFaces(part);
+  const r = rotator(part);
+  return faces.map((f) => ({ ...f, lpts: f.pts, ln: f.n, pts: f.pts.map(r.fwd), n: r.n(f.n) }));
+}
+
+// a part's turn as functions: a point turned, turned back, a direction turned
+export function rotator(part) {
+  const t = turnOf(part);
+  if (!t) return { fwd: (p) => p, inv: (p) => p, n: (v) => v, turned: false };
+  const [c, s, px, pz] = t;
+  return {
+    turned: true,
+    fwd: (p) => [px + (p[0] - px) * c - (p[2] - pz) * s, p[1], pz + (p[0] - px) * s + (p[2] - pz) * c],
+    inv: (p) => [px + (p[0] - px) * c + (p[2] - pz) * s, p[1], pz - (p[0] - px) * s + (p[2] - pz) * c],
+    n: (v) => [v[0] * c - v[2] * s, v[1], v[0] * s + v[2] * c],
+  };
+}
+
+// a part's faces before it is turned
+export function localFaces(part) {
   const t = part.type || "box";
   const faces = part.faces || {};
   if (t === "mesh") {
@@ -136,7 +180,7 @@ function textures(tex) {
 export function colourList(data) {
   const out = [];
   for (const part of data.parts || []) {
-    for (const f of shapeFaces(part)) {
+    for (const f of localFaces(part)) {
       for (const t of textures(f.tex)) {
         if (t.mode === "colour") {
           const c = t.rgb.toLowerCase();
@@ -343,14 +387,18 @@ export function buildArrays(data, artW, artH, gba = false) {
   const H = lay.height;
   const pos = [], uv = [], col = [], owner = [];
   (data.parts || []).forEach((part, pi) => {
-    for (const f of shapeFaces(part)) {
+    const r = rotator(part);
+    // textured as it stands before it is turned: the texture turns with it
+    for (const f of localFaces(part)) {
       if (f.tex.mode === "none" || f.pts.length < 3) continue;
       if (gba && f.tex.tag && (f.tex.tag.includes("~depth") || f.tex.tag.includes("~behind"))) continue;
-      const shade = f.tex.shade ?? autoShade(f.n);
+      const rn = r.n(f.n);
+      const shade = f.tex.shade ?? autoShade(rn);
       let pieces;
       try { pieces = facePieces(f.pts, f.n, f.tex, lay.uv); } catch (e) { continue; }
-      for (const pc of pieces) {
-        for (const t of pc.tris || triangulate(pc.pts, f.n)) {
+      for (const pc0 of pieces) {
+        const pc = r.turned ? { ...pc0, pts: pc0.pts.map(r.fwd) } : pc0;
+        for (const t of pc.tris || triangulate(pc.pts, rn)) {
           for (const i of t) {
             pos.push(pc.pts[i][0], pc.pts[i][1], pc.pts[i][2]);
             uv.push(pc.uvs[i][0] / artW, pc.uvs[i][1] / H);
@@ -365,16 +413,22 @@ export function buildArrays(data, artW, artH, gba = false) {
 }
 
 export function bounds(part) {
-  if (part.type === "mesh") {
-    const [dx, dy, dz] = part.offset || [0, 0, 0];
-    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    for (const f of part.faces) for (const p of f.verts) {
-      lo[0] = Math.min(lo[0], p[0] + dx); lo[1] = Math.min(lo[1], p[1] + dy); lo[2] = Math.min(lo[2], p[2] + dz);
-      hi[0] = Math.max(hi[0], p[0] + dx); hi[1] = Math.max(hi[1], p[1] + dy); hi[2] = Math.max(hi[2], p[2] + dz);
-    }
-    return [lo, hi];
+  // as it stands, turned
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const f of shapeFaces(part)) for (const p of f.pts) {
+    for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
   }
-  return [part.min.slice(), part.max.slice()];
+  return [lo, hi];
+}
+
+// a part's own box, before it is turned
+export function localBounds(part) {
+  if (part.type !== "mesh") return [part.min.slice(), part.max.slice()];
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const f of localFaces(part)) for (const p of f.pts) {
+    for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
+  }
+  return [lo, hi];
 }
 
 // The texture of a piece cut out of a face (its corners newPts) that draws it
