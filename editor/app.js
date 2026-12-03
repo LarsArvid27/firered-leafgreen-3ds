@@ -584,7 +584,39 @@ function setTex(newTex, all = false) {
   const p0 = selPart();
   if (!p0) return;
   snapshot();
-  const apply = (p, key) => {
+  const apply = (p, key) => applyTex(p, key, newTex);
+  if (all) S.shapeFaces(p0).forEach((f) => apply(p0, f.key));
+  else for (const [pi, key] of selFaces()) apply(cur.data.parts[pi], key);
+  changed();
+}
+
+// the arrow keys moving the area a face shows, a pixel at a time, its size
+// kept (the "Arrow keys move the area" toggle): every face picked, each its
+// own area; a face showing the drawing first takes the area it showed
+let areaKeys = false;
+function moveArea(dx, dy) {
+  const picked = selFaces();
+  if (!picked.length) return toast("Pick a face first");
+  const W = cur.img.width, H = cur.img.height;
+  snapshot();
+  for (const [pi, key] of picked) {
+    const p = cur.data.parts[pi];
+    const f = faceOf(p, key);
+    if (!f || f.tex.mode === "none" || f.tex.mode === "colour" || f.tex.mode === "split") continue;
+    const t = f.tex.mode === "rect" ? clone(f.tex) : { mode: "rect", rect: defaultRect(f), rot: 0, flip: false };
+    const [u0, v0, u1, v1] = t.rect;
+    const w = u1 - u0, h = v1 - v0;
+    const nu = Math.max(0, Math.min(W - w, u0 + dx)), nv = Math.max(0, Math.min(H - h, v0 + dy));
+    t.rect = [nu, nv, nu + w, nv + h];
+    applyTex(p, f.key, t);
+  }
+  changed({ quiet: true });
+  renderPanel();
+  drawArt();
+}
+
+function applyTex(p, key, newTex) {
+  {
     const [b, c] = splitKey(key);
     const whole = baseTex(p, b);
     if (c) {
@@ -625,10 +657,7 @@ function setTex(newTex, all = false) {
       if (!p._orig[key]) p._orig[key] = clone(old);
     }
     writeBase(p, b, t);
-  };
-  if (all) S.shapeFaces(p0).forEach((f) => apply(p0, f.key));
-  else for (const [pi, key] of selFaces()) apply(cur.data.parts[pi], key);
-  changed();
+  }
 }
 
 // ── splitting a face into pieces, each with its own texture ────────────
@@ -1299,6 +1328,12 @@ $("f-repeat").onchange = () => {
   setTex(t);
 };
 $("f-copy").onclick = copyTex;
+$("f-arrows").onclick = () => {
+  areaKeys = !areaKeys;
+  $("f-arrows").classList.toggle("on", areaKeys);
+  $("f-arrows").textContent = areaKeys ? "Arrow keys move the area: on" : "Arrow keys move the area: off";
+  toast(areaKeys ? "Arrow keys now move the face's area a pixel (Shift: 4); the part stays" : "Arrow keys move the part again");
+};
 $("f-fuse").onclick = fuse;
 $("f-unfuse").onclick = unfuse;
 $("sp-v").onclick = () => cutHalf(0);
@@ -1811,6 +1846,12 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deletePart(); return; }
   const step = e.shiftKey ? 4 : 1;
   const map = { ArrowLeft: [0, -step], ArrowRight: [0, step], ArrowUp: [2, -step], ArrowDown: [2, step], PageUp: [1, step], PageDown: [1, -step] };
+  if (areaKeys && selFace() && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+    e.preventDefault();
+    const m = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    moveArea(...m);
+    return;
+  }
   if (map[e.key] && selPart()) { e.preventDefault(); nudge(...map[e.key]); }
   if (e.key === "f") setView("free");
   if (e.key === "k" || e.key === "K") setKnife(!knife.on);
