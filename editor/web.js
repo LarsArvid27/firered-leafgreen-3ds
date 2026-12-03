@@ -48,7 +48,18 @@ const gh = {
   shas: {},
   token: () => localStorage.getItem(TOKEN_KEY) || "",
   async req(method, path, body, accept) {
-    const r = await fetch(`https://api.github.com/repos/${REPO.owner}/${REPO.repo}/${path}`, {
+    // the repository itself is its bare URL: a trailing "/" is not an API path
+    const url = `https://api.github.com/repos/${REPO.owner}/${REPO.repo}` + (path ? "/" + path : "");
+    let r;
+    try {
+      r = await gh.fetch(url, method, body, accept);
+    } catch (e) {
+      throw new Error("Could not reach GitHub (" + e.message + "): an ad blocker, the browser's tracking protection or this network may be stopping it");
+    }
+    return gh.answer(r, accept);
+  },
+  fetch(url, method, body, accept) {
+    return fetch(url, {
       method,
       headers: {
         Authorization: "Bearer " + gh.token(),
@@ -58,6 +69,8 @@ const gh = {
       body: body ? JSON.stringify(body) : undefined,
       cache: "no-store",
     });
+  },
+  async answer(r, accept) {
     if (r.status === 404) return null;
     if (!r.ok) {
       const j = await r.json().catch(() => ({}));
